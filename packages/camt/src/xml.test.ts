@@ -1,3 +1,4 @@
+import { growth } from '@robinmalfait/bank-statement-core/testing'
 import { describe, expect, it } from 'vitest'
 import { parseWithSaxes } from './reference-parser.ts'
 import w3c from './samples/w3c.json' with { type: 'json' }
@@ -80,13 +81,13 @@ it('refuses elements nested more than 256 deep', () => {
 // Each nested declaration made looking up a prefix walk all the elements above it: 20,000 of them
 // took 10 seconds
 it('refuses 20,000 nested namespace declarations at once', () => {
-  let xml =
-    Array.from({ length: 20_000 }, (_, i) => `<a xmlns:p${i}="urn:p">`).join('') +
-    '</a>'.repeat(20_000)
+  let nested = (elements: number) =>
+    Array.from({ length: elements }, (_, i) => `<a xmlns:p${i}="urn:p">`).join('') +
+    '</a>'.repeat(elements)
+  let refuse = (xml: string) =>
+    expect(() => parse(xml)).toThrowError('Expected at most 256 nested elements')
 
-  let start = performance.now()
-  expect(() => parse(xml)).toThrowError('Expected at most 256 nested elements')
-  expect(performance.now() - start).toBeLessThan(100)
+  expect(growth(nested, refuse, 5_000)).toBeLessThan(10)
 })
 
 it('reads references, CDATA sections and line breaks', () => {

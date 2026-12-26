@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
+import { growth } from '@robinmalfait/bank-statement-core/testing'
 import { describe, expect, it } from 'vitest'
 import { parse, sniff, type Message } from './index.ts'
 
@@ -755,14 +756,14 @@ it('numbers unread elements of the same name by their position', () => {
 })
 
 // Each unread element counted its siblings again for its path: 40,000 of them took 14 seconds
-it('reads 40,000 unknown elements side by side in linear time', () => {
-  let xml = VERSION_08.replace('<Ntry>', `${'<Foo/>'.repeat(40_000)}<Ntry>`)
+it('reads 10,000 unknown elements side by side in linear time', () => {
+  let unknown = (elements: number) =>
+    VERSION_08.replace('<Ntry>', `${'<Foo/>'.repeat(elements)}<Ntry>`)
 
-  let start = performance.now()
-  let [statement] = statements(xml)
-  expect(performance.now() - start).toBeLessThan(500)
-  expect(statement.unread).toHaveLength(40_000)
-  expect(statement.unread[39_999].path).toBe('Document/BkToCstmrStmt/Stmt[1]/Foo[40000]')
+  let [statement] = statements(unknown(10_000))
+  expect(statement.unread).toHaveLength(10_000)
+  expect(statement.unread[9_999].path).toBe('Document/BkToCstmrStmt/Stmt[1]/Foo[10000]')
+  expect(growth(unknown, statements, 2_500)).toBeLessThan(10)
 })
 
 it('reads a statement the same with a prefix or without a namespace', () => {

@@ -111,6 +111,11 @@ also be in the test. Sample files live in `src/samples/` of a parser's package, 
 a preset's folder. They're made up, or real exports whose names, account numbers and communications
 were replaced by hand. A script that does this is planned.
 
+A test that a parser reads a hostile file in linear time compares sizes instead of milliseconds:
+`growth` from core's `./testing`, which isn't published, says how many times longer an input 4 times
+as large takes, about 4 when linear and 16 when quadratic. A fixed limit in milliseconds fails on a
+slow or busy CI runner.
+
 Benchmarks (`*.bench.ts`) run with `pnpm bench` in a parser's package, on real samples and on a year
 of statements for a busy account.
 

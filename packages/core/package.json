@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./be": "./src/be.ts"
+    "./be": "./src/be.ts",
+    "./testing": "./src/testing.ts"
   },
   "files": [
     "dist"

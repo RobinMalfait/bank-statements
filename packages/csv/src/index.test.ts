@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { growth } from '@robinmalfait/bank-statement-core/testing'
 import { decode, guess, parse, toStatements, type Options } from '.'
 
 let options: Options = {
@@ -384,32 +385,31 @@ describe('guess', () => {
     expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-2500, -3500])
   })
 
-  it('reads a file with tens of thousands of columns in well under a second', () => {
+  it('reads a file with thousands of columns in linear time', () => {
     // A file of 2 rows, 40,000 columns of text, took 6.5 s
-    let text = (value: (i: number) => string) =>
-      Array.from({ length: 40_000 }, (_, i) => value(i)).join(';')
-    let csv = `Datum;Bedrag;${text((i) => `c${i}`)}\n24/12/2026;1,00;${text(() => 'x')}\n`
+    let wide = (columns: number) => {
+      let text = (value: (i: number) => string) =>
+        Array.from({ length: columns }, (_, i) => value(i)).join(';')
+      return `Datum;Bedrag;${text((i) => `c${i}`)}\n24/12/2026;1,00;${text(() => 'x')}\n`
+    }
 
-    let start = performance.now()
-    let { options } = guess(csv)
-    let elapsed = performance.now() - start
-
-    expect(options.columns).toMatchObject({ booking_date: 'Datum', amount: 'Bedrag' })
-    expect(elapsed).toBeLessThan(1000)
+    expect(guess(wide(10_000)).options.columns).toMatchObject({
+      booking_date: 'Datum',
+      amount: 'Bedrag',
+    })
+    expect(growth(wide, guess, 2_500)).toBeLessThan(10)
   })
 
-  it('finds the credit and debit columns among thousands of amounts in well under a second', () => {
+  it('finds the credit and debit columns among thousands of amounts in linear time', () => {
     // 6,000 columns of amounts took 5.2 s, comparing every pair of them
-    let names = Array.from({ length: 6_000 }, (_, i) => `c${i}`)
-    let amounts = Array.from({ length: 6_000 }, (_, i) => `${i},50`)
-    let csv = `Datum;${names.join(';')};X;Y\n24/12/2026;${amounts.join(';')};1,00;\n25/12/2026;${amounts.join(';')};;2,00\n`
+    let wide = (columns: number) => {
+      let names = Array.from({ length: columns }, (_, i) => `c${i}`)
+      let amounts = Array.from({ length: columns }, (_, i) => `${i},50`)
+      return `Datum;${names.join(';')};X;Y\n24/12/2026;${amounts.join(';')};1,00;\n25/12/2026;${amounts.join(';')};;2,00\n`
+    }
 
-    let start = performance.now()
-    let { options } = guess(csv)
-    let elapsed = performance.now() - start
-
-    expect(options.columns.amount).toEqual({ credit: 'Y', debit: 'X' })
-    expect(elapsed).toBeLessThan(1000)
+    expect(guess(wide(6_000)).options.columns.amount).toEqual({ credit: 'Y', debit: 'X' })
+    expect(growth(wide, guess, 1_500)).toBeLessThan(10)
   })
 
   it('says which settings no value settled', () => {
