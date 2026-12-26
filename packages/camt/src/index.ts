@@ -12,7 +12,7 @@
 // read. Element names in comments are those of the schemas, such as `Ntry/BkTxCd/Prtry`.
 
 import { isoDate, quote } from '@robinmalfait/bank-statement-core'
-import { parse as parseXml, type Element } from './xml.ts'
+import { localName, read as readXml, toElement, type Element, type Tape } from './xml.ts'
 
 export type Message = ReturnType<typeof parse>
 export type GroupHeader = Message['group_header']
@@ -44,9 +44,8 @@ const MESSAGE_PREFIX = 'urn:iso:std:iso:20022:tech:xsd:'
 export type Unread = { path: string; element: Element }
 export type { Element } from './xml.ts'
 
-// The element and the path to it, for errors such as `Expected an amount, got "12,50" in
-// Document/BkToCstmrStmt/Stmt[1]/Ntry[14]/Amt`
-type Node = { element: Element; path: string }
+// An element, by its index in the tape
+type Node = number
 
 // Whether a text looks like a camt.053 or camt.052 message: its first two elements are `Document`
 // and `BkToCstmrStmt` or `BkToCstmrAcctRpt`, with or without a prefix or a namespace, within the
@@ -117,40 +116,45 @@ function isNameEnd(code: number) {
 }
 
 export function parse(xml: string) {
+  tape = readXml(xml)
+  flags = new Uint8Array(tape.count)
+  positions = new Uint32Array(tape.count)
   try {
-    return readMessage(parseXml(xml))
+    return readMessage(tape.root)
   } finally {
-    // So the elements of this file can be garbage collected
-    visited.clear()
-    kept.clear()
+    // So the tape of this file can be garbage collected
+    tape = EMPTY
+    flags = new Uint8Array(0)
+    positions = new Uint32Array(0)
   }
 }
 
-function readMessage(root: Element) {
-  let document: Node = { element: root, path: root.name }
-  if (root.name !== 'Document') throw new Error(`Expected a Document, got ${root.name}`)
+function readMessage(document: Node) {
+  let root = localName(tape, document)
+  if (root !== 'Document') throw new Error(`Expected a Document, got ${root}`)
 
   let statement = optional(document, 'BkToCstmrStmt', (node) => node)
   let report = optional(document, 'BkToCstmrAcctRpt', (node) => node)
   if ((statement === null) === (report === null)) {
-    throw new Error(`Expected either a BkToCstmrStmt or a BkToCstmrAcctRpt in ${document.path}`)
+    throw new Error(`Expected either a BkToCstmrStmt or a BkToCstmrAcctRpt in ${path(document)}`)
   }
-  let type = statement ? ('statement' as const) : ('report' as const)
+  let type = statement !== null ? ('statement' as const) : ('report' as const)
   let message = (statement ?? report)!
-  let expected = statement ? 'camt.053' : 'camt.052'
+  let expected = statement !== null ? 'camt.053' : 'camt.052'
 
   // The namespace says which message and version this is, e.g.
   // `urn:iso:std:iso:20022:tech:xsd:camt.053.001.02`
-  let version = root.namespace?.startsWith(MESSAGE_PREFIX)
-    ? root.namespace.slice(MESSAGE_PREFIX.length)
+  let namespace = tape.namespaces[tape.namespace[document]]
+  let version = namespace?.startsWith(MESSAGE_PREFIX)
+    ? namespace.slice(MESSAGE_PREFIX.length)
     : null
   if (version !== null && !version.startsWith(`${expected}.`)) {
     throw new Error(`Expected a ${expected} message, got ${version}`)
   }
 
-  let name = statement ? 'Stmt' : 'Rpt'
+  let name = statement !== null ? 'Stmt' : 'Rpt'
   let records = all(message, name, (node) => readStatement(node, type))
-  if (records.length === 0) throw new Error(`Expected a ${name} in ${message.path}`)
+  if (records.length === 0) throw new Error(`Expected a ${name} in ${path(message)}`)
 
   let group_header = required(message, 'GrpHdr', readGroupHeader)
   // Version 08 and later
@@ -217,10 +221,10 @@ function readStatement(node: Node, type: 'statement' | 'report') {
 
   // A report may leave its balances out, a statement always has one
   if (!report && statement.balances.length === 0) {
-    throw new Error(`Expected a Bal in ${node.path}`)
+    throw new Error(`Expected a Bal in ${path(node)}`)
   }
   if (statement.summary)
-    checkSummary(statement.summary, statement.entries, `${node.path}/TxsSummry`)
+    checkSummary(statement.summary, statement.entries, `${path(node)}/TxsSummry`)
 
   return statement
 }
@@ -256,7 +260,7 @@ function readAccountIdentification(node: Node) {
 
   if (iban !== null && other === null) return { type: 'iban' as const, iban }
   if (other !== null && iban === null) return other
-  throw new Error(`Expected either an IBAN or an Othr in ${node.path}`)
+  throw new Error(`Expected either an IBAN or an Othr in ${path(node)}`)
 }
 
 // PartyIdentification32 and later
@@ -286,7 +290,7 @@ function readPartyIdentification(node: Node) {
 
       if (organisation && !person) return organisation
       if (person && !organisation) return person
-      throw new Error(`Expected either an OrgId or a PrvtId in ${node.path}`)
+      throw new Error(`Expected either an OrgId or a PrvtId in ${path(node)}`)
     }),
     country_of_residence: optional(node, 'CtryOfRes', country),
   }
@@ -305,9 +309,7 @@ function readPostalAddress(node: Node) {
   return {
     type: optional(node, 'AdrTp', (node) =>
       // A code up to version 07, a choice of a code or a proprietary one from version 08 on
-      node.element.nodes.some((child) => child.kind === 'element')
-        ? code(node)
-        : { type: 'code' as const, value: text(node) }
+      tape.firstChild[node] !== -1 ? code(node) : { type: 'code' as const, value: text(node) }
     ),
     department: optional(node, 'Dept', text),
     sub_department: optional(node, 'SubDept', text),
@@ -354,7 +356,7 @@ function readFinancialInstitution(node: Node) {
 function readParty(node: Node): Party {
   let party = optional(node, 'Pty', readPartyIdentification)
   let agent = optional(node, 'Agt', readFinancialInstitution)
-  if (party && agent) throw new Error(`Expected either a Pty or an Agt in ${node.path}`)
+  if (party && agent) throw new Error(`Expected either a Pty or an Agt in ${path(node)}`)
   return agent ?? party ?? readPartyIdentification(node)
 }
 
@@ -526,7 +528,7 @@ function readEntry(node: Node) {
     // EntryStatus2Code up to version 07: BOOK, PDNG or INFO. From version 08 on a choice of an
     // external code or a proprietary one.
     status: required(node, 'Sts', (node) =>
-      node.element.nodes.some((child) => child.kind === 'element')
+      tape.firstChild[node] !== -1
         ? code(node)
         : { type: 'code' as const, value: oneOf(node, ['BOOK', 'PDNG', 'INFO'] as const) }
     ),
@@ -576,7 +578,7 @@ function readBankTransactionCode(node: Node) {
 
   // Either one of them is present, or both
   if (!code.domain && !code.proprietary)
-    throw new Error(`Expected a Domn or a Prtry in ${node.path}`)
+    throw new Error(`Expected a Domn or a Prtry in ${path(node)}`)
   return code
 }
 
@@ -758,7 +760,7 @@ function readCharges(node: Node) {
       }))
       if (value !== null && proprietary === null) return { type: 'code' as const, value }
       if (proprietary !== null && value === null) return proprietary
-      throw new Error(`Expected either a Cd or a Prtry in ${node.path}`)
+      throw new Error(`Expected either a Cd or a Prtry in ${path(node)}`)
     }),
     rate: optional(node, 'Rate', rate),
     bearer: optional(node, 'Br', (node) => oneOf(node, ['DEBT', 'CRED', 'SHAR', 'SLEV'] as const)),
@@ -775,8 +777,8 @@ function readCharges(node: Node) {
   let charges = all(node, 'Chrgs', (node) => node)
   if (charges.length === 0) return null
 
-  if (charges.some((charges) => child(charges, 'Amt') === null)) {
-    if (charges.length > 1) throw new Error(`Expected one Chrgs in ${node.path}`)
+  if (charges.some((charges) => child(charges, 'Amt') === -1)) {
+    if (charges.length > 1) throw new Error(`Expected one Chrgs in ${path(node)}`)
     return {
       total: optional(charges[0], 'TtlChrgsAndTaxAmt', amount),
       records: all(charges[0], 'Rcrd', record),
@@ -802,7 +804,7 @@ function readInterest(node: Node) {
           return { type: 'percentage' as const, value: percentage }
         }
         if (other !== null && percentage === null) return { type: 'other' as const, value: other }
-        throw new Error(`Expected either a Pctg or an Othr in ${node.path}`)
+        throw new Error(`Expected either a Pctg or an Othr in ${path(node)}`)
       })
     ),
     period: optional(node, 'FrToDt', readPeriod),
@@ -812,8 +814,8 @@ function readInterest(node: Node) {
   let interest = all(node, 'Intrst', (node) => node)
   if (interest.length === 0) return null
 
-  if (interest.some((interest) => child(interest, 'Amt') === null)) {
-    if (interest.length > 1) throw new Error(`Expected one Intrst in ${node.path}`)
+  if (interest.some((interest) => child(interest, 'Amt') === -1)) {
+    if (interest.length > 1) throw new Error(`Expected one Intrst in ${path(node)}`)
     return {
       total: optional(interest[0], 'TtlIntrstAndTaxAmt', amount),
       records: all(interest[0], 'Rcrd', record),
@@ -859,7 +861,7 @@ function readAvailability(node: Node) {
       let actual = optional(node, 'ActlDt', date)
       if (days !== null && actual === null) return { type: 'days' as const, days }
       if (actual !== null && days === null) return { type: 'date' as const, date: actual }
-      throw new Error(`Expected either a NbOfDays or an ActlDt in ${node.path}`)
+      throw new Error(`Expected either a NbOfDays or an ActlDt in ${path(node)}`)
     }),
     amount: required(node, 'Amt', amount),
     credit_debit: required(node, 'CdtDbtInd', creditDebit),
@@ -900,9 +902,9 @@ function readRemittanceLocation(node: Node) {
 
 // SupplementaryData1: its envelope may hold anything, so it stays an element
 function readSupplementaryData(node: Node) {
-  let envelope = required(node, 'Envlp', (node) => node.element)
-  kept.add(envelope)
-  return { place_and_name: optional(node, 'PlcAndNm', text), envelope }
+  let envelope = required(node, 'Envlp', (node) => node)
+  flags[envelope] |= KEPT
+  return { place_and_name: optional(node, 'PlcAndNm', text), envelope: toElement(tape, envelope) }
 }
 
 // CardEntry1 and later, in an entry
@@ -940,7 +942,7 @@ function readCardTransaction(node: Node) {
       }))
       if (aggregated && !individual) return aggregated
       if (individual && !aggregated) return individual
-      throw new Error(`Expected either an Aggtd or an Indv in ${node.path}`)
+      throw new Error(`Expected either an Aggtd or an Indv in ${path(node)}`)
     }),
     // Version 04 and later
     prepaid_account: optional(node, 'PrePdAcct', readAccount),
@@ -1006,95 +1008,142 @@ function readCardAggregated(node: Node) {
       }))
       if (dates && !times) return dates
       if (times && !dates) return times
-      throw new Error(`Expected either a Dt or a DtTm in ${node.path}`)
+      throw new Error(`Expected either a Dt or a DtTm in ${path(node)}`)
     }),
   }
 }
 
 // Reading elements
 
-// The elements a reader looked at, and the elements the result keeps whole: those of a record with
-// its own `unread`, and supplementary data. Anything else ends up in the `unread` of its record, so
-// an element no reader knows isn't lost. A `Set` is faster than a `WeakSet` here, and `parse` clears
-// them when it's done.
-let visited = new Set<Element>()
-let kept = new Set<Element>()
+// The tape of the file `parse` reads
+const EMPTY = readXml('<Document/>')
+let tape: Tape = EMPTY
 
-function child(node: Node, name: string): Node | null {
-  let found: Element | null = null
-  for (let child of node.element.nodes) {
-    if (child.kind !== 'element' || child.name !== name) continue
-    if (found) throw new Error(`Expected one ${name} in ${node.path}`)
+// Per element, whether a reader looked at it, and whether the result keeps it whole: those of a
+// record with its own `unread`, and supplementary data. Anything else ends up in the `unread` of its
+// record, so an element no reader knows isn't lost.
+let flags = new Uint8Array(0)
+const VISITED = 1
+const KEPT = 2
+
+// Per element, its position among the elements of its name when a reader read all of them, `0`
+// when a reader read the only one. Its path has it, such as `Ntry[14]`.
+let positions = new Uint32Array(0)
+
+// The path of an element for errors, such as `Expected an amount, got "12,50" in
+// Document/BkToCstmrStmt/Stmt[1]/Ntry[14]/Amt`. Only an error or an unread element needs it, so
+// it's worked out from the parents then.
+function path(node: Node): string {
+  let parent = tape.parent[node]
+  if (parent === -1) return localName(tape, node)
+  let position = positions[node]
+  return `${path(parent)}/${localName(tape, node)}${position === 0 ? '' : `[${position}]`}`
+}
+
+function child(node: Node, name: string): Node {
+  let found = -1
+  for (let child = tape.firstChild[node]; child !== -1; child = tape.nextSibling[child]) {
+    if (localName(tape, child) !== name) continue
+    if (found !== -1) throw new Error(`Expected one ${name} in ${path(node)}`)
     found = child
   }
-  if (found) visited.add(found)
-  return found && { element: found, path: `${node.path}/${name}` }
+  if (found !== -1) {
+    flags[found] |= VISITED
+    positions[found] = 0
+  }
+  return found
 }
 
 function optional<T>(node: Node, name: string, read: (node: Node) => T): T | null {
   let found = child(node, name)
-  return found && read(found)
+  return found === -1 ? null : read(found)
 }
 
 function required<T>(node: Node, name: string, read: (node: Node) => T): T {
   let found = child(node, name)
-  if (!found) throw new Error(`Expected ${name} in ${node.path}`)
+  if (found === -1) throw new Error(`Expected ${name} in ${path(node)}`)
   return read(found)
 }
 
 function all<T>(node: Node, name: string, read: (node: Node) => T): T[] {
   let result: T[] = []
-  for (let child of node.element.nodes) {
-    if (child.kind !== 'element' || child.name !== name) continue
-    visited.add(child)
-    result.push(read({ element: child, path: `${node.path}/${name}[${result.length + 1}]` }))
+  for (let child = tape.firstChild[node]; child !== -1; child = tape.nextSibling[child]) {
+    if (localName(tape, child) !== name) continue
+    flags[child] |= VISITED
+    positions[child] = result.length + 1
+    result.push(read(child))
   }
   return result
 }
 
 // The elements in a record that no reader looked at, without those of the records inside it. Call
 // it after reading the record.
-function unread(node: Node) {
+function unread(record: Node) {
   let result: Unread[] = []
 
-  // A path has the position among the elements of the same name when there are several, e.g.
-  // `Bal[2]`. The names are counted once per element, so a file with thousands of unknown elements
-  // side by side doesn't count them again for each one.
-  let walk = (element: Element, path: string) => {
-    let counts = new Map<string, number>()
-    for (let child of element.nodes) {
-      if (child.kind === 'element') counts.set(child.name, (counts.get(child.name) ?? 0) + 1)
+  // Unread elements are rare, so the children of an element are only numbered once one of them is
+  // unread, and then once for all of them
+  let numbered = new Map<Node, Map<Node, string>>()
+  let pathTo = (element: Node) => {
+    let names: string[] = []
+    for (let child = element; child !== record; child = tape.parent[child]) {
+      let parent = tape.parent[child]
+      let children = numbered.get(parent)
+      if (children === undefined) {
+        children = numberChildren(parent)
+        numbered.set(parent, children)
+      }
+      names.push(children.get(child)!)
     }
+    return `${path(record)}/${names.reverse().join('/')}`
+  }
 
-    let positions = new Map<string, number>()
-    for (let child of element.nodes) {
-      if (child.kind !== 'element') continue
-      let position = (positions.get(child.name) ?? 0) + 1
-      positions.set(child.name, position)
-      if (kept.has(child)) continue
+  let walk = (element: Node) => {
+    for (let child = tape.firstChild[element]; child !== -1; child = tape.nextSibling[child]) {
+      if (flags[child] & KEPT) continue
+      // A reader read all of an element without children
+      if (flags[child] & VISITED && tape.firstChild[child] === -1) continue
 
-      let childPath = `${path}/${child.name}${counts.get(child.name)! > 1 ? `[${position}]` : ''}`
-      if (visited.has(child)) walk(child, childPath)
-      else result.push({ path: childPath, element: child })
+      if (flags[child] & VISITED) walk(child)
+      else result.push({ path: pathTo(child), element: toElement(tape, child) })
     }
   }
 
-  walk(node.element, node.path)
-  kept.add(node.element)
+  walk(record)
+  flags[record] |= KEPT
   return result
+}
+
+// The name of each child as a path has it, with its position among the elements of the same name
+// when there are several, e.g. `Bal[2]`. The names are counted once per element, so a file with
+// thousands of unknown elements side by side doesn't count them again for each one.
+function numberChildren(element: Node) {
+  let counts = new Map<string, number>()
+  for (let child = tape.firstChild[element]; child !== -1; child = tape.nextSibling[child]) {
+    let name = localName(tape, child)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+
+  let positions = new Map<string, number>()
+  let names = new Map<Node, string>()
+  for (let child = tape.firstChild[element]; child !== -1; child = tape.nextSibling[child]) {
+    let name = localName(tape, child)
+    let position = (positions.get(name) ?? 0) + 1
+    positions.set(name, position)
+    names.set(child, counts.get(name)! > 1 ? `${name}[${position}]` : name)
+  }
+  return names
 }
 
 // Reading values
 
 // Max35Text, Max140Text, … have a minimum length of 1
 function text(node: Node) {
-  let value = ''
-  for (let child of node.element.nodes) {
-    if (child.kind === 'element')
-      throw new Error(`Expected text, got <${child.name}> in ${node.path}`)
-    value += child.value
-  }
-  if (value.trim() === '') throw new Error(`Expected text in ${node.path}`)
+  let first = tape.firstChild[node]
+  if (first !== -1)
+    throw new Error(`Expected text, got <${localName(tape, first)}> in ${path(node)}`)
+  let value = tape.textAtEnd[node]
+  if (value.trim() === '') throw new Error(`Expected text in ${path(node)}`)
   return value
 }
 
@@ -1107,7 +1156,7 @@ function value(node: Node) {
 function oneOf<const T extends string>(node: Node, values: readonly T[]): T {
   let found = value(node)
   if (!values.includes(found as T)) {
-    throw new Error(`Expected one of ${values.join(', ')}, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected one of ${values.join(', ')}, got ${quote(found)} in ${path(node)}`)
   }
   return found as T
 }
@@ -1122,14 +1171,14 @@ function code(node: Node): Code {
   let proprietary = optional(node, 'Prtry', text)
   if (value !== null && proprietary === null) return { type: 'code', value }
   if (proprietary !== null && value === null) return { type: 'proprietary', value: proprietary }
-  throw new Error(`Expected either a Cd or a Prtry in ${node.path}`)
+  throw new Error(`Expected either a Cd or a Prtry in ${path(node)}`)
 }
 
 // Max5NumericText, Max15NumericText and Number, which has no fraction digits
 function digits(node: Node) {
   let found = value(node)
   if (!isDigits(found, 0, found.length)) {
-    throw new Error(`Expected a number, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a number, got ${quote(found)} in ${path(node)}`)
   }
   return found
 }
@@ -1139,7 +1188,7 @@ function signedDigits(node: Node) {
   let found = value(node)
   let start = found.charCodeAt(0) === PLUS ? 1 : 0
   if (!isDigits(found, start, found.length) || found.length - start > 15) {
-    throw new Error(`Expected a number of days, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a number of days, got ${quote(found)} in ${path(node)}`)
   }
   return Number(found.slice(start))
 }
@@ -1154,7 +1203,7 @@ function yearMonth(node: Node) {
     !isNumber(found, 5, 2, 12) ||
     found.slice(5) === '00'
   ) {
-    throw new Error(`Expected a year and month, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a year and month, got ${quote(found)} in ${path(node)}`)
   }
   return found
 }
@@ -1164,14 +1213,14 @@ function boolean(node: Node) {
   let found = value(node)
   if (found === 'true' || found === '1') return true
   if (found === 'false' || found === '0') return false
-  throw new Error(`Expected true or false, got ${quote(found)} in ${node.path}`)
+  throw new Error(`Expected true or false, got ${quote(found)} in ${path(node)}`)
 }
 
 // CountryCode: [A-Z]{2,2}
 function country(node: Node) {
   let found = value(node)
   if (!isUppercase(found, 2)) {
-    throw new Error(`Expected a country code, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a country code, got ${quote(found)} in ${path(node)}`)
   }
   return found
 }
@@ -1180,7 +1229,7 @@ function country(node: Node) {
 function currency(node: Node) {
   let found = value(node)
   if (!isUppercase(found, 3)) {
-    throw new Error(`Expected a currency code, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a currency code, got ${quote(found)} in ${path(node)}`)
   }
   return found
 }
@@ -1190,10 +1239,10 @@ function currency(node: Node) {
 // the currency in ISO 4217, and no currency has more than 3.
 function amount(node: Node): Amount {
   let value = decimalAmount(node)
-  let code = node.element.attributes.Ccy
-  if (code === undefined) throw new Error(`Expected a Ccy attribute in ${node.path}`)
+  let code = tape.attributes.get(node)?.Ccy
+  if (code === undefined) throw new Error(`Expected a Ccy attribute in ${path(node)}`)
   if (!isUppercase(code, 3)) {
-    throw new Error(`Expected a currency code, got ${quote(code)} in ${node.path}`)
+    throw new Error(`Expected a currency code, got ${quote(code)} in ${path(node)}`)
   }
   return { value, currency: code }
 }
@@ -1203,7 +1252,7 @@ function amount(node: Node): Amount {
 function decimalAmount(node: Node) {
   let found = value(node)
   if (found.charCodeAt(0) === DASH) {
-    throw new Error(`Expected an amount, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected an amount, got ${quote(found)} in ${path(node)}`)
   }
   return signedDecimalAmount(node)
 }
@@ -1213,7 +1262,7 @@ function signedDecimalAmount(node: Node) {
   let found = value(node)
   let parsed = decimal(found)
   if (parsed === null) {
-    throw new Error(`Expected an amount, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected an amount, got ${quote(found)} in ${path(node)}`)
   }
 
   let thousandths = 0
@@ -1227,13 +1276,13 @@ function signedDecimalAmount(node: Node) {
   for (let i = parsed.point + 4; i < found.length; i++) {
     if (found.charCodeAt(i) !== ZERO) {
       throw new Error(
-        `Expected an amount with at most 3 decimals, got ${quote(found)} in ${node.path}`
+        `Expected an amount with at most 3 decimals, got ${quote(found)} in ${path(node)}`
       )
     }
   }
 
   if (!Number.isSafeInteger(thousandths)) {
-    throw new Error(`Expected a smaller amount, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a smaller amount, got ${quote(found)} in ${path(node)}`)
   }
   // Not `-thousandths`, which is `-0` for an amount of zero
   return parsed.negative ? 0 - thousandths : thousandths
@@ -1243,7 +1292,7 @@ function signedDecimalAmount(node: Node) {
 function rate(node: Node) {
   let found = value(node)
   if (decimal(found) === null)
-    throw new Error(`Expected a rate, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a rate, got ${quote(found)} in ${path(node)}`)
   return Number(found)
 }
 
@@ -1252,7 +1301,7 @@ function rate(node: Node) {
 function date(node: Node) {
   let found = value(node)
   if (!isDate(found) || !isTimeZone(found, 10)) {
-    throw new Error(`Expected a date, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a date, got ${quote(found)} in ${path(node)}`)
   }
   return found.slice(0, 10)
 }
@@ -1280,7 +1329,7 @@ function dateTime(node: Node) {
     end === 20 ||
     !isTimeZone(found, end)
   ) {
-    throw new Error(`Expected a date and time, got ${quote(found)} in ${node.path}`)
+    throw new Error(`Expected a date and time, got ${quote(found)} in ${path(node)}`)
   }
   return found
 }
@@ -1394,7 +1443,7 @@ function dateOrDateTime(node: Node) {
   let time = optional(node, 'DtTm', dateTime)
   if (day !== null && time === null) return { type: 'date' as const, date: day }
   if (time !== null && day === null) return { type: 'date_time' as const, date_time: time }
-  throw new Error(`Expected either a Dt or a DtTm in ${node.path}`)
+  throw new Error(`Expected either a Dt or a DtTm in ${path(node)}`)
 }
 
 function formatAmount(thousandths: number) {
