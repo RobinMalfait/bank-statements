@@ -1,11 +1,14 @@
 import { readFileSync } from 'fs'
 import { bench, do_not_optimize, run, summary } from 'mitata'
-import { parse, toStatements } from './index.ts'
+import { parse, stringify, toStatements } from './index.ts'
 
 // Sample 4 is corrupt
 let samples = [1, 2, 3, 5, 6, 7, 8]
   .map((i) => readFileSync(new URL(`./samples/sample${i}.cod`, import.meta.url), 'utf8').trim())
   .join('\n')
+  // Only the last file of a concatenation may say it's the last (code 2), so every trailer says another
+  // file follows (code 1)
+  .replace(/^(9.{126})2$/gm, '$11')
 
 // Roughly a year of statements for a busy account
 let large = Array.from({ length: 100 }, () => samples).join('\n')
@@ -25,7 +28,7 @@ let structured = [
   .join('\n')
 let [header, oldBalance] = samples.split('\n')
 let newBalance = `8${oldBalance.slice(2, 64)}`.padEnd(128)
-let trailer = `9${' '.repeat(15)}000056${'0'.repeat(30)}${' '.repeat(75)}2`
+let trailer = `9${' '.repeat(15)}000056${'0'.repeat(30)}${' '.repeat(75)}1`
 let communications = Array.from({ length: 100 }, () =>
   [header, oldBalance, structured, newBalance, trailer].join('\n')
 ).join('\n')
@@ -43,6 +46,9 @@ for (let [name, contents] of Object.entries({ samples: large, structured: commun
     bench(`${name} (${megabytes} MB): parse + JSON.stringify`, () =>
       do_not_optimize(JSON.stringify(parse(contents)))
     )
+
+    let statements = parse(contents)
+    bench(`${name} (${megabytes} MB): stringify`, () => do_not_optimize(stringify(statements)))
   })
 }
 
