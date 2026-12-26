@@ -49,15 +49,39 @@ export type Row = { line: number; cells: string[] }
 // `line` is the 1-based line a row starts on, since a quoted field can span several lines.
 export function readRows(text: string, delimiter: Delimiter, limit = Infinity): Row[] {
   let rows: Row[] = []
-  let separator = delimiter.charCodeAt(0)
-  let line = 1
-  let i = 0
-  let crOnly: boolean | null = null
+  let reader = new RowReader(text, delimiter)
+  while (rows.length < limit) {
+    let row = reader.next()
+    if (row === null) break
+    rows.push(row)
+  }
+  return rows
+}
 
-  while (i < text.length && rows.length < limit) {
+// Reads one row at a time, so `parse` doesn't hold every row of a large file at once
+export class RowReader {
+  #text: string
+  #separator: number
+  #line = 1
+  #i = 0
+  #crOnly: boolean | null = null
+
+  constructor(text: string, delimiter: Delimiter) {
+    this.#text = text
+    this.#separator = delimiter.charCodeAt(0)
+  }
+
+  // The next row, or `null` after the last one
+  next(): Row | null {
+    let text = this.#text
+    let separator = this.#separator
+    let line = this.#line
+    let i = this.#i
+    let crOnly = this.#crOnly
+    if (i >= text.length) return null
+
     let start = line
     let cells: string[] = []
-
     while (true) {
       if (text.charCodeAt(i) === QUOTE) {
         let opened = line
@@ -122,10 +146,11 @@ export function readRows(text: string, delimiter: Delimiter, limit = Infinity): 
     }
     line++
 
-    rows.push({ line: start, cells })
+    this.#line = line
+    this.#i = i
+    this.#crOnly = crOnly
+    return { line: start, cells }
   }
-
-  return rows
 }
 
 const UPPER_A = 0x41
