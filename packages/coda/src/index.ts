@@ -45,25 +45,31 @@ export function parse(coda: string) {
   // the line numbers in errors
   let text = coda.charCodeAt(0) === BYTE_ORDER_MARK ? coda.slice(1) : coda
 
-  for (let [i, record] of text.split('\n').entries()) {
-    let line = record.endsWith('\r') ? record.slice(0, -1) : record
+  // One line at a time, because `split` copies the whole file into an array of lines first
+  let lineNumber = 0
+  for (let start = 0; start <= text.length;) {
+    let end = text.indexOf('\n', start)
+    if (end === -1) end = text.length
+    lineNumber++
+    let line = text.slice(start, text.charCodeAt(end - 1) === CARRIAGE_RETURN ? end - 1 : end)
+    start = end + 1
     if (line.trim() === '') continue
 
     // What comes after position 128 isn't part of any zone, so it would be lost without an error
     if (line.length > 128 && line.slice(128).trim() !== '') {
-      throw new Error(`Expected at most 128 characters, got ${line.length} on line ${i + 1}`)
+      throw new Error(`Expected at most 128 characters, got ${line.length} on line ${lineNumber}`)
     }
 
     if (line[0] === '0') {
       statements.push([])
     } else if (statements.length === 0) {
-      throw new Error(`Expected a header record on line ${i + 1}`)
+      throw new Error(`Expected a header record on line ${lineNumber}`)
     }
 
     // Some tools strip trailing whitespace, but every record is 128 characters long
     statements[statements.length - 1].push({
       line: line.slice(0, 128).padEnd(128),
-      lineNumber: i + 1,
+      lineNumber,
     })
   }
 
@@ -570,8 +576,8 @@ function parseAccount(structure: number, line: string) {
 // Data record 2.1, 2.2 and 2.3 - "movement record"
 function parseMovement(line: string, optionalPart2: string | null, optionalPart3: string | null) {
   // Everything in an omitted part is blank
-  let part2 = optionalPart2 ?? ' '.repeat(128)
-  let part3 = optionalPart3 ?? ' '.repeat(128)
+  let part2 = optionalPart2 ?? BLANK_RECORD
+  let part3 = optionalPart3 ?? BLANK_RECORD
 
   return {
     // Continuous sequence number
@@ -702,8 +708,8 @@ function parseInformation(
   optionalPart3: string | null
 ) {
   // Everything in an omitted part is blank
-  let part2 = optionalPart2 ?? ' '.repeat(128)
-  let part3 = optionalPart3 ?? ' '.repeat(128)
+  let part2 = optionalPart2 ?? BLANK_RECORD
+  let part3 = optionalPart3 ?? BLANK_RECORD
 
   return {
     // Continuous sequence number: must be identical to the continuous sequence number of the
@@ -1979,6 +1985,20 @@ function parseOptionalDate(input: string) {
 // - DDMMYYYY:   `2025-12-24`
 // - DDMMYYHHMM: `2025-12-24T10:30`
 function parseDate(input: string) {
+  let date = DATES.get(input)
+  if (date !== undefined) return date
+
+  date = readDate(input)
+  // A file has few distinct dates, but a hostile one could have a million
+  if (DATES.size >= 10_000) DATES.clear()
+  DATES.set(input, date)
+  return date
+}
+
+// The same dates come back in almost every record of a file, and reading one takes a `Date`
+const DATES = new Map<string, string>()
+
+function readDate(input: string) {
   let stream = new StringStream(input)
   let day = stream.take(2)
   let month = stream.take(2)
@@ -2636,6 +2656,8 @@ function writeDate(date: string | null, length: 6 | 8 | 10) {
   }
   return zone.padEnd(length)
 }
+
+const BLANK_RECORD = ' '.repeat(128)
 
 const BYTE_ORDER_MARK = 0xfeff
 const TAB = 0x09
