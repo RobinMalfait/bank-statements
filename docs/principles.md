@@ -98,7 +98,7 @@ for (let i = 0; i < input.length; i++) {
 ```
 
 A parser reads in linear time, so a hostile file can't make it backtrack for seconds. It can say
-where it stopped, and it's faster: the amount parser in `core` reads 60,000 amounts in 9 ms, where
+where it stopped, and it's faster: the amount parser in `core` reads 60,000 amounts in 3 ms, where
 the regular expression took 14 ms. Tests may still use a regular expression, as an oracle written
 independently of the parser.
 

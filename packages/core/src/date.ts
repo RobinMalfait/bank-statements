@@ -6,24 +6,40 @@ import { quote } from './quote.ts'
 
 // Returns `'YYYY-MM-DD'`, or throws when the date doesn't exist, e.g. the 30th of February
 export function isoDate(year: number, month: number, day: number) {
-  // Day 0 of the next month is the last day of this month. `Date.UTC` maps the years 0 to 99 to 1900
-  // to 1999, so those are out of range as well.
-  let lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
   if (
     !Number.isInteger(year) ||
     !Number.isInteger(month) ||
     !Number.isInteger(day) ||
-    year < 1000 ||
-    year > 9999 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > lastDay
+    !exists(year, month, day)
   ) {
     throw new Error(`Expected a date, got year ${year}, month ${month} and day ${day}`)
   }
 
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  return format(year, month, day)
+}
+
+// In the Gregorian calendar, from the year 1000 to 9999
+function exists(year: number, month: number, day: number) {
+  return (
+    year >= 1000 &&
+    year <= 9999 &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= daysIn(year, month)
+  )
+}
+
+function daysIn(year: number, month: number) {
+  if (month !== 2) return DAYS_IN_MONTH[month]
+  let leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  return leap ? 29 : 28
+}
+
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function format(year: number, month: number, day: number) {
+  return `${year}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`
 }
 
 export type DateFormat = {
@@ -54,24 +70,22 @@ export function parseDate(value: string, { order, separator }: DateFormat) {
     }
   }
 
-  let get = (name: 'D' | 'M' | 'Y') => order.indexOf(name)
-  let [day, month, year] = [get('D'), get('M'), get('Y')]
+  let day = order.indexOf('D')
+  let month = order.indexOf('M')
+  let year = order.indexOf('Y')
   if (
     field !== 2 ||
     lengths[day] < 1 ||
     lengths[day] > 2 ||
     lengths[month] < 1 ||
     lengths[month] > 2 ||
-    lengths[year] !== 4
+    lengths[year] !== 4 ||
+    !exists(fields[year], fields[month], fields[day])
   ) {
     throw new Error(`Expected a date like ${example(order, separator)}, got ${quote(value)}`)
   }
 
-  try {
-    return isoDate(fields[year], fields[month], fields[day])
-  } catch {
-    throw new Error(`Expected a date like ${example(order, separator)}, got ${quote(value)}`)
-  }
+  return format(fields[year], fields[month], fields[day])
 }
 
 function example(order: DateFormat['order'], separator: DateFormat['separator']) {

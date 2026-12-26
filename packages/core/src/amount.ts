@@ -31,14 +31,19 @@ export function parseDecimalAmount(value: string, { decimal }: { decimal: ',' | 
   // A thousands separator only counts in groups of 3, otherwise `1.234` could be read as 1234 or as
   // 1.234 depending on the file. Besides the other mark, exports use spaces, and number formatting in
   // French uses a narrow no-break space (U+202F). One file uses one kind of separator.
-  let digits = ''
+  //
+  // The digits are added up as they're read instead of joined into a string, which is exact for every
+  // amount that is a safe integer, and any larger one throws below.
+  let whole = 0
+  let wholeDigits = 0
   let separator = 0
   let groupLength = 0
   for (; i < input.length; i++) {
     char = input.charCodeAt(i)
 
     if (isDigit(char)) {
-      digits += input[i]
+      whole = whole * 10 + (char - ZERO)
+      wholeDigits++
       groupLength++
     } else if (char === decimalMark) {
       break
@@ -56,32 +61,37 @@ export function parseDecimalAmount(value: string, { decimal }: { decimal: ',' | 
       throw new Error(`Expected an amount, got ${quote(value)}`)
     }
   }
-  if (digits === '' || (separator !== 0 && groupLength !== 3)) {
+  if (wholeDigits === 0 || (separator !== 0 && groupLength !== 3)) {
     throw new Error(`Expected an amount, got ${quote(value)}`)
   }
 
-  let decimals = ''
+  let thousandths = 0
   if (i < input.length) {
+    let decimals = 0
     for (i++; i < input.length; i++) {
       char = input.charCodeAt(i)
       if (!isDigit(char)) throw new Error(`Expected an amount, got ${quote(value)}`)
 
       // Zeros after the 3rd decimal change nothing, e.g. CAMT allows 5 decimals
-      if (decimals.length === 3) {
+      if (decimals === 3) {
         if (char !== ZERO) {
           throw new Error(`Expected an amount with at most 3 decimals, got ${quote(value)}`)
         }
       } else {
-        decimals += input[i]
+        thousandths += (char - ZERO) * DECIMAL_PLACES[decimals]
+        decimals++
       }
     }
-    if (decimals === '') throw new Error(`Expected an amount, got ${quote(value)}`)
+    if (decimals === 0) throw new Error(`Expected an amount, got ${quote(value)}`)
   }
 
-  let amount = Number(digits + decimals.padEnd(3, '0'))
+  let amount = whole * 1000 + thousandths
   if (!Number.isSafeInteger(amount))
     throw new Error(`Expected a smaller amount, got ${quote(value)}`)
 
   // Not `-amount`, because that results in `-0` when there is no amount
   return negative ? 0 - amount : amount
 }
+
+// What the 1st, 2nd and 3rd decimal are worth in thousandths
+const DECIMAL_PLACES = [100, 10, 1]
