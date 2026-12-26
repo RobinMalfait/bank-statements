@@ -460,6 +460,7 @@ function values(input: unknown): unknown[] {
   return Object.values(input).flatMap(values)
 }
 
+// 1,000 statements take 1.4 s, and about 4 times as long on a busy runner, past Vitest's 5 s
 it('should parse every type of structured communication, even when its zones are unused', async () => {
   await fc.assert(
     fc.property(
@@ -526,7 +527,7 @@ it('should parse every type of structured communication, even when its zones are
     ),
     { numRuns: 1_000 }
   )
-})
+}, 20_000)
 
 it('should stringify to the exact same records', async () => {
   await fc.assert(
