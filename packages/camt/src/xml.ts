@@ -86,12 +86,59 @@ export function text(value: string): Text {
   return { kind: 'text', value }
 }
 
+// A document as columns with an entry per element, in the order of their start tags, instead of an
+// object per element. A statement is read from it with a fraction of the memory a tree takes, and
+// `toElement` builds the elements that are kept whole. The text of an element is the text before
+// each of its children and at its end, `''` when there's none.
+export type Tape = {
+  root: number
+  count: number
+  /** The id of its name as written, in `localNames` and `prefixes` */
+  name: Int32Array
+  localNames: string[]
+  prefixes: (string | null)[]
+  /** The id of its namespace, in `namespaces` */
+  namespace: Int32Array
+  namespaces: (string | null)[]
+  /** `-1` when there's none */
+  parent: Int32Array
+  firstChild: Int32Array
+  nextSibling: Int32Array
+  textBefore: string[]
+  textAtEnd: string[]
+  /** Only for the elements that have attributes */
+  attributes: Map<number, Record<string, string>>
+}
+
+export function localName(tape: Tape, index: number) {
+  return tape.localNames[tape.name[index]]
+}
+
+export function toElement(tape: Tape, index: number): Element {
+  let nodes: Node[] = []
+  for (let child = tape.firstChild[index]; child !== -1; child = tape.nextSibling[child]) {
+    if (tape.textBefore[child] !== '') nodes.push(text(tape.textBefore[child]))
+    nodes.push(toElement(tape, child))
+  }
+  if (tape.textAtEnd[index] !== '') nodes.push(text(tape.textAtEnd[index]))
+
+  return {
+    kind: 'element',
+    name: localName(tape, index),
+    prefix: tape.prefixes[tape.name[index]],
+    namespace: tape.namespaces[tape.namespace[index]],
+    attributes: tape.attributes.get(index) ?? Object.create(null),
+    nodes,
+  }
+}
+
 type Open = {
-  element: Element
+  element: number
   // As written in the start tag, the end tag has to match it
   name: string
-  // The namespaces its declarations replaced, to put back at its end tag
-  replaced: Replaced
+  // The namespaces its declarations replaced, to put back at its end tag, `null` when it has none
+  replaced: Replaced | null
+  lastChild: number
 }
 
 // A prefix and the namespace it had before an element declared it, `undefined` when it had none
@@ -109,10 +156,50 @@ const PREDEFINED_ENTITIES: Record<string, string> = Object.assign(Object.create(
   quot: '"',
 })
 
-// [1] document ::= prolog element Misc*
 export function parse(input: string): Element {
+  let tape = read(input)
+  return toElement(tape, tape.root)
+}
+
+// [1] document ::= prolog element Misc*
+export function read(input: string): Tape {
   let i = input.charCodeAt(0) === BYTE_ORDER_MARK ? 1 : 0
-  let root = null as Element | null
+  // Statements have an element per 40 to 60 characters
+  let capacity = Math.max(64, input.length >> 5)
+  let tape: Tape = {
+    root: -1,
+    count: 0,
+    name: new Int32Array(capacity),
+    localNames: [],
+    prefixes: [],
+    namespace: new Int32Array(capacity),
+    namespaces: [],
+    parent: new Int32Array(capacity),
+    firstChild: new Int32Array(capacity),
+    nextSibling: new Int32Array(capacity),
+    textBefore: [],
+    textAtEnd: [],
+    attributes: new Map(),
+  }
+  // The ids of the names as written and of the namespaces
+  let nameIds = new Map<string, number>()
+  let namespaceIds = new Map<string, number>()
+
+  // Doubles the columns, so they're copied about as often as there are elements in total
+  function grow() {
+    capacity *= 2
+    let copy = (column: Int32Array) => {
+      let bigger = new Int32Array(capacity)
+      bigger.set(column)
+      return bigger
+    }
+    tape.name = copy(tape.name)
+    tape.namespace = copy(tape.namespace)
+    tape.parent = copy(tape.parent)
+    tape.firstChild = copy(tape.firstChild)
+    tape.nextSibling = copy(tape.nextSibling)
+  }
+
   let stack: Open[] = []
   let parent = null as Open | null
 
@@ -411,12 +498,6 @@ export function parse(input: string): Element {
     buffer += input.slice(start, i)
   }
 
-  function flush() {
-    if (buffer === '') return
-    parent!.element.nodes.push(text(buffer))
-    buffer = ''
-  }
-
   // [40] STag ::= '<' Name (S Attribute)* S? '>'
   // [44] EmptyElemTag ::= '<' Name (S Attribute)* S? '/>'
   // [41] Attribute ::= Name Eq AttValue
@@ -424,9 +505,10 @@ export function parse(input: string): Element {
     let start = i
     i += 1
     let tagName = name()
-    let attributes: Record<string, string> = Object.create(null)
-    let declared: [prefix: string, namespace: string][] = []
-    let prefixed: [name: string, offset: number][] = []
+    // `null` while there are none, as in most elements
+    let attributes: Record<string, string> | null = null
+    let declared: [prefix: string, namespace: string][] | null = null
+    let prefixed: [name: string, offset: number][] | null = null
     let empty = false
 
     while (true) {
@@ -454,6 +536,7 @@ export function parse(input: string): Element {
       let value = attributeValue()
 
       // [WFC: Unique Att Spec]
+      attributes ??= Object.create(null) as Record<string, string>
       if (attributeName in attributes)
         fail(`Expected one attribute ${attributeName}, got another`, offset)
       attributes[attributeName] = value
@@ -465,7 +548,7 @@ export function parse(input: string): Element {
         if (value === XML_NAMESPACE || value === XMLNS_NAMESPACE) {
           fail(`Expected a namespace other than ${quote(value)} as the default namespace`, offset)
         }
-        declared.push(['', value])
+        ;(declared ??= []).push(['', value])
       } else if (prefix === 'xmlns') {
         // [NSC: Reserved Prefixes and Namespace Names]
         if (local === 'xmlns' || value === XMLNS_NAMESPACE) {
@@ -477,9 +560,9 @@ export function parse(input: string): Element {
         // [NSC: No Prefix Undeclaring]
         if (value === '') fail(`Expected a namespace for the ${local} prefix, got ""`, offset)
 
-        declared.push([local, value])
+        ;(declared ??= []).push([local, value])
       } else if (prefix !== null) {
-        prefixed.push([attributeName, offset])
+        ;(prefixed ??= []).push([attributeName, offset])
       }
     }
 
@@ -489,20 +572,31 @@ export function parse(input: string): Element {
 
     // The declarations of an element apply to its own name and attributes too. An element declares
     // a prefix at most once, because its attributes are unique.
-    let replaced: Replaced = []
-    for (let [prefix, namespace] of declared) {
-      replaced.push([prefix, namespaces.get(prefix)])
-      namespaces.set(prefix, namespace)
+    let replaced: Replaced | null = null
+    if (declared !== null) {
+      replaced = []
+      for (let [prefix, namespace] of declared) {
+        replaced.push([prefix, namespaces.get(prefix)])
+        namespaces.set(prefix, namespace)
+      }
     }
 
     // [NSC: Prefix Declared]
-    let [prefix, local] = qualifiedName(tagName, start + 1)
+    let nameId = nameIds.get(tagName)
+    if (nameId === undefined) {
+      let [prefix, local] = qualifiedName(tagName, start + 1)
+      nameId = tape.localNames.length
+      nameIds.set(tagName, nameId)
+      tape.localNames.push(local)
+      tape.prefixes.push(prefix)
+    }
+    let prefix = tape.prefixes[nameId]
     if (prefix === 'xmlns') fail(`Expected an element name without the xmlns prefix`, start + 1)
     let namespace = namespaces.get(prefix ?? '')
     if (namespace === undefined) fail(`Expected a declaration of the ${prefix} prefix`, start + 1)
 
     // [NSC: Attributes Unique], also when different prefixes are bound to the same namespace
-    if (prefixed.length > 0) {
+    if (prefixed !== null) {
       let seen = new Set<string>()
       for (let [attributeName, offset] of prefixed) {
         let [prefix, local] = qualifiedName(attributeName, offset)
@@ -515,29 +609,36 @@ export function parse(input: string): Element {
       }
     }
 
-    // `attributes` already has no prototype, so not `element()`, which copies them
-    let node: Element = {
-      kind: 'element',
-      name: local,
-      prefix,
-      namespace: namespace === '' ? null : namespace,
-      attributes,
-      nodes: [],
+    if (!parent && tape.root !== -1) fail(`Expected one root element, got another`, start)
+
+    let namespaceId = namespaceIds.get(namespace)
+    if (namespaceId === undefined) {
+      namespaceId = tape.namespaces.length
+      namespaceIds.set(namespace, namespaceId)
+      tape.namespaces.push(namespace === '' ? null : namespace)
     }
 
-    if (parent) {
-      flush()
-      parent.element.nodes.push(node)
-    } else if (root) {
-      fail(`Expected one root element, got another`, start)
-    } else {
-      root = node
-    }
+    if (tape.count === capacity) grow()
+    let node = tape.count++
+    tape.name[node] = nameId
+    tape.namespace[node] = namespaceId
+    if (attributes !== null) tape.attributes.set(node, attributes)
+    tape.parent[node] = parent ? parent.element : -1
+    tape.firstChild[node] = -1
+    tape.nextSibling[node] = -1
+    tape.textBefore.push(buffer)
+    tape.textAtEnd.push('')
+    buffer = ''
+
+    if (!parent) tape.root = node
+    else if (parent.lastChild === -1) tape.firstChild[parent.element] = node
+    else tape.nextSibling[parent.lastChild] = node
+    if (parent) parent.lastChild = node
 
     if (empty) {
-      restore(replaced)
+      if (replaced !== null) restore(replaced)
     } else {
-      parent = { element: node, name: tagName, replaced }
+      parent = { element: node, name: tagName, replaced, lastChild: -1 }
       stack.push(parent)
     }
   }
@@ -562,8 +663,9 @@ export function parse(input: string): Element {
     if (!parent) fail(`Expected no end tag outside the root element, got </${tagName}>`, start)
     if (tagName !== parent.name) fail(`Expected </${parent.name}>, got </${tagName}>`, start)
 
-    flush()
-    restore(parent.replaced)
+    tape.textAtEnd[parent.element] = buffer
+    buffer = ''
+    if (parent.replaced !== null) restore(parent.replaced)
     stack.pop()
     parent = stack[stack.length - 1] ?? null
   }
@@ -659,7 +761,7 @@ export function parse(input: string): Element {
       // [27] Misc ::= Comment | PI | S
       if (!whitespace()) {
         fail(
-          root
+          tape.root !== -1
             ? `Expected nothing after the root element, got ${got()}`
             : `Expected an element, got ${got()}`
         )
@@ -672,8 +774,8 @@ export function parse(input: string): Element {
   }
 
   if (parent) fail(`Expected </${parent.name}>, got the end of the file`)
-  if (!root) fail(`Expected an element, got the end of the file`)
-  return root
+  if (tape.root === -1) fail(`Expected an element, got the end of the file`)
+  return tape
 }
 
 // Writes the element back as XML, such that parsing it results in the same element
