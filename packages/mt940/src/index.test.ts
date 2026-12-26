@@ -256,6 +256,8 @@ it.each([
   // bunq books card payments before their value date
   ['2502010101', { value_date: '2025-02-01', entry_date: '2025-01-01' }],
   ['2403010229', { value_date: '2024-03-01', entry_date: '2024-02-29' }],
+  // 30 August 2024 is 183 days after 29 February
+  ['2408300229', { value_date: '2024-08-30', entry_date: '2024-02-29' }],
   ['250101', { value_date: '2025-01-01', entry_date: null }],
 ])('should parse the dates of statement line %s', (dates, expected) => {
   let [{ transactions }] = parse(statement([`:61:${dates}C0,NTRFNONREF`]))
@@ -269,6 +271,12 @@ it.each([
     'February 29 a year away',
     ':61:2503010229C0,NTRFNONREF',
     'Expected an entry date within half a year of 2025-03-01, got "0229"',
+  ],
+  // 31 August 2024 is 184 days after 29 February
+  [
+    'February 29 more than half a year before',
+    ':61:2408310229C0,NTRFNONREF',
+    'Expected an entry date within half a year of 2024-08-31, got "0229"',
   ],
   [
     'Entry date that does not exist',
