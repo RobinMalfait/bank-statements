@@ -138,9 +138,10 @@ function parseInformation(information: string | null, where: string) {
   if (!value.startsWith('/NAME/') || remi === -1) throw fail()
 
   let name = value.slice(6, remi)
-  let lines = value.slice(remi + 6).split('\n')
-  let original = parseOriginalAmount(lines.at(-1)!, where)
-  if (original !== null) lines.pop()
+  let remittance = value.slice(remi + 6)
+  let lastLine = remittance.lastIndexOf('\n') + 1
+  let original = parseOriginalAmount(remittance.slice(lastLine), where)
+  if (original !== null) remittance = remittance.slice(0, Math.max(lastLine - 1, 0))
 
   return {
     counterparty: {
@@ -150,7 +151,7 @@ function parseInformation(information: string | null, where: string) {
       account,
     },
 
-    remittance_information: lines.join('\n') || null,
+    remittance_information: remittance || null,
 
     instructed_amount: original,
   }
