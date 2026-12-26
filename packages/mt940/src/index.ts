@@ -55,10 +55,12 @@ function splitMessages(mt940: string) {
   let header: Partial<NonNullable<RawMessage['envelope']>> | null = null
   let emptyLine: number | null = null
 
-  for (let [i, untrimmed] of mt940.split('\n').entries()) {
-    let lineNumber = i + 1
+  for (let start = 0, lineNumber = 1; start <= mt940.length; lineNumber++) {
+    let end = mt940.indexOf('\n', start)
+    if (end === -1) end = mt940.length
     // Some tools pad lines with blanks. This removes the carriage return of CRLF line endings too.
-    let line = untrimmed.trimEnd()
+    let line = mt940.slice(start, end).trimEnd()
+    start = end + 1
 
     if (line === '') {
       emptyLine ??= lineNumber
@@ -310,11 +312,8 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
       }
 
       let information = take('86')
-      transactions.push(
-        Object.assign(line, {
-          information: information && read(information, (lines) => text(lines, 6)),
-        })
-      )
+      if (information !== null) line.information = read(information, (lines) => text(lines, 6))
+      transactions.push(line)
       lineNumbers.push(field.lineNumber)
     }
     return { transactions, lineNumbers }
@@ -577,7 +576,7 @@ function text(lines: string[], maxLines = 1) {
   if (lines.length > maxLines) {
     throw new Error(`Expected at most ${maxLines} line(s), got ${lines.length}`)
   }
-  let value = lines.join('\n')
+  let value = lines.length === 1 ? lines[0] : lines.join('\n')
   if (value.trim() === '') throw new Error(`Expected a value, got ${quote(value)}`)
   return value
 }
@@ -737,6 +736,9 @@ function parseStatementLine<Mark extends string>(lines: string[], marks: readonl
 
     // Additional information on the entry, on the next line
     supplementary_details: supplementaryDetails && text([supplementaryDetails]),
+
+    // MT 940 - 7. Field 86, which `statementLines` reads after the statement line
+    information: null as string | null,
   }
 }
 
@@ -807,26 +809,27 @@ function parseEntries(lines: string[]) {
 // E.g.: `0.1 + 0.2` is `0.30000000000000004`
 function parseAmount(input: string) {
   let comma = input.indexOf(',')
-  let integers = input.slice(0, comma)
-  let decimals = input.slice(comma + 1)
-  if (
-    comma === -1 ||
-    input.length > 15 ||
-    integers === '' ||
-    !consistsOf(integers, isDigit) ||
-    !consistsOf(decimals, isDigit)
-  ) {
-    throw new Error(`Expected an amount, got ${quote(input)}`)
+  let valid = comma > 0 && input.length <= 15
+  for (let i = 0; valid && i < input.length; i++) {
+    valid = i === comma || isDigit(input.charCodeAt(i))
   }
+  if (!valid) throw new Error(`Expected an amount, got ${quote(input)}`)
 
   // No currency has more than 3 decimals in ISO 4217. Zeros after them don't change the amount.
-  let end = decimals.length
-  while (end > 3 && decimals.charCodeAt(end - 1) === ZERO) end--
-  if (end > 3) throw new Error(`Expected at most 3 decimals, got ${quote(input)}`)
+  for (let i = comma + 4; i < input.length; i++) {
+    if (input.charCodeAt(i) !== ZERO) {
+      throw new Error(`Expected at most 3 decimals, got ${quote(input)}`)
+    }
+  }
 
-  let amount = Number(integers + decimals.slice(0, end).padEnd(3, '0'))
-  if (!Number.isSafeInteger(amount))
+  let amount = 0
+  for (let i = 0; i < comma + 4; i++) {
+    if (i === comma) continue
+    amount = amount * 10 + (i < input.length ? input.charCodeAt(i) - ZERO : 0)
+  }
+  if (!Number.isSafeInteger(amount)) {
     throw new Error(`Expected a smaller amount, got ${quote(input)}`)
+  }
   return amount
 }
 
@@ -836,11 +839,7 @@ function parseAmount(input: string) {
 // YYMMDD: `251224` is `2025-12-24`. MT940 files from before 2000 are not imported anymore.
 function parseDate(input: string) {
   try {
-    return isoDate(
-      2000 + Number(input.slice(0, 2)),
-      Number(input.slice(2, 4)),
-      Number(input.slice(4))
-    )
+    return isoDate(2000 + twoDigits(input, 0), twoDigits(input, 2), twoDigits(input, 4))
   } catch {
     throw new Error(`Expected a date, got ${quote(input)}`)
   }
@@ -851,37 +850,62 @@ function parseDate(input: string) {
 // except February 29, and a day exactly half a leap year away, which is as close in the year before as
 // in the year after.
 function parseEntryDate(input: string, valueDate: string) {
-  let year = Number(valueDate.slice(0, 4))
-  let month = Number(input.slice(0, 2))
-  let day = Number(input.slice(2))
-  let value = Date.UTC(year, Number(valueDate.slice(5, 7)) - 1, Number(valueDate.slice(8)))
+  let year = 2000 + twoDigits(valueDate, 2)
+  let month = twoDigits(input, 0)
+  let day = twoDigits(input, 2)
+  let valueMonth = twoDigits(valueDate, 5)
+  let valueDay = twoDigits(valueDate, 8)
 
-  let closest: string | null = null
+  // Most entries are booked on their value date
+  if (month === valueMonth && day === valueDay) return valueDate
+
+  let value = dayNumber(year, valueMonth, valueDay)
+
+  let closest = 0
   let distance = Infinity
   let tie = false
-  for (let candidate of [year - 1, year, year + 1]) {
-    // `Date.UTC` rolls February 29 over to March 1 in a year that doesn't have it
-    let date = Date.UTC(candidate, month - 1, day)
-    if (new Date(date).getUTCDate() !== day || month < 1 || month > 12) continue
+  for (let candidate = year - 1; candidate <= year + 1; candidate++) {
+    if (month < 1 || month > 12 || day < 1 || day > daysInMonth(candidate, month)) continue
 
-    let days = Math.abs(date - value) / DAY
+    let days = Math.abs(dayNumber(candidate, month, day) - value)
     if (days === distance) tie = true
     if (days < distance) {
-      closest = isoDate(candidate, month, day)
+      closest = candidate
       distance = days
       tie = false
     }
   }
-  if (closest === null || distance > HALF_A_YEAR || tie) {
+  if (distance > HALF_A_YEAR || tie) {
     throw new Error(
       `Expected an entry date within half a year of ${valueDate}, got ${quote(input)}`
     )
   }
-  return closest
+  return isoDate(closest, month, day)
 }
 
-const DAY = 24 * 60 * 60 * 1000
 const HALF_A_YEAR = 183
+
+// The number that the 2 digits at `start` make, which the caller checked are digits
+function twoDigits(value: string, start: number) {
+  return (value.charCodeAt(start) - ZERO) * 10 + (value.charCodeAt(start + 1) - ZERO)
+}
+
+function daysInMonth(year: number, month: number) {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+}
+
+// The number of days since 1970-01-01, with Howard Hinnant's `days_from_civil` algorithm for the
+// proleptic Gregorian calendar. Counting from March makes February 29 the last day of the year.
+function dayNumber(year: number, month: number, day: number) {
+  let y = month <= 2 ? year - 1 : year
+  let era = Math.floor(y / 400)
+  let yearOfEra = y - era * 400
+  let dayOfYear = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5) + day - 1
+  let dayOfEra =
+    yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear
+  return era * 146097 + dayOfEra - 719468
+}
 
 // Reads a field from left to right. Its methods follow the notation of the specification, e.g. `6!n`
 // (exactly 6 digits) is `take(6, 6, isDigit)` and `5n` (up to 5 digits) is `take(1, 5, isDigit)`.
