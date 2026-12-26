@@ -1,5 +1,5 @@
 import { parseDate, parseDecimalAmount, type DateFormat } from '@robinmalfait/bank-statement-core'
-import { parseCurrency, readRows, toText } from './read.ts'
+import { parseCurrency, RowReader, toText, type Row } from './read.ts'
 
 export { guess } from './guess.ts'
 export { decode } from './read.ts'
@@ -72,7 +72,7 @@ export type Transaction = {
 
 export function parse(input: string | Uint8Array, options: Options): Table {
   let { columns } = options
-  let rows = readRows(toText(input), options.delimiter)
+  let reader = new RowReader(toText(input), options.delimiter)
 
   let names: string[] = []
   for (let value of Object.values(columns)) {
@@ -82,17 +82,53 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     else if (Array.isArray(value)) names.push(...value)
     else names.push(value.credit, value.debit)
   }
-  let headerAt = rows.findIndex((row) =>
-    names.every((name) => row.cells.some((cell) => cell.trim() === name))
-  )
-  if (headerAt === -1) {
+  let preamble: string[][] = []
+  let headerRow: Row | null
+  while (true) {
+    headerRow = reader.next()
+    if (headerRow === null) break
+    let { cells } = headerRow
+    if (names.every((name) => cells.some((cell) => cell.trim() === name))) break
+    preamble.push(cells)
+  }
+  if (headerRow === null) {
     throw new Error(
       `Expected a header with the columns ${names.map((name) => `"${name}"`).join(', ')}`
     )
   }
-  let header = rows[headerAt].cells.map((cell) => cell.trim())
-  let headerLine = rows[headerAt].line
+  let header = headerRow.cells.map((cell) => cell.trim())
 
+  // A value that doesn't read only throws once every row is read, so a file that breaks as CSV
+  // further down throws that error instead, as it did when every row was read first
+  let failure: { error: unknown } | null = null
+  let column: ColumnIndexes | null = null
+  try {
+    column = indexColumns(columns, header, headerRow.line)
+  } catch (error) {
+    failure = { error }
+  }
+
+  // A year of exports has a few hundred days on thousands of rows, so each day is parsed once
+  let dates = new Map<string, string>()
+  let transactions: Transaction[] = []
+  for (let row = reader.next(); row !== null; row = reader.next()) {
+    if (failure !== null) continue
+    try {
+      let transaction = readTransaction(row, column!, header, options, dates)
+      if (transaction !== null) transactions.push(transaction)
+    } catch (error) {
+      failure = { error }
+    }
+  }
+  if (failure !== null) throw failure.error
+
+  return { preamble, header, transactions }
+}
+
+type Column = { name: string; index: number }
+type ColumnIndexes = ReturnType<typeof indexColumns>
+
+function indexColumns(columns: Columns, header: string[], headerLine: number) {
   function indexOf(name: string) {
     let index = header.indexOf(name)
     if (header.indexOf(name, index + 1) !== -1) {
@@ -101,11 +137,11 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     return index
   }
 
-  function optional(name: string | undefined) {
+  function optional(name: string | undefined): Column | null {
     return name === undefined ? null : { name, index: indexOf(name) }
   }
 
-  let column = {
+  return {
     account: optional(columns.account),
     statement: optional(columns.statement),
     bank_reference: optional(columns.bank_reference),
@@ -125,96 +161,100 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     communication: optional(columns.communication),
     structured_communication: optional(columns.structured_communication),
   }
+}
 
-  let transactions: Transaction[] = []
-  for (let { line, cells } of rows.slice(headerAt + 1)) {
-    // Exports end with, or separate their sections by, lines without any value
-    if (cells.every((cell) => cell.trim() === '')) continue
+// `null` for a line without any value
+function readTransaction(
+  { line, cells }: Row,
+  column: ColumnIndexes,
+  header: string[],
+  options: Options,
+  dates: Map<string, string>
+): Transaction | null {
+  // Exports end with, or separate their sections by, lines without any value
+  if (cells.every((cell) => cell.trim() === '')) return null
 
-    if (cells.length !== header.length) {
-      throw new Error(`Expected ${header.length} fields, got ${cells.length} on line ${line}`)
+  if (cells.length !== header.length) {
+    throw new Error(`Expected ${header.length} fields, got ${cells.length} on line ${line}`)
+  }
+
+  function read<T>(column: Column | null, parse: (value: string) => T): T | null {
+    if (column === null) return null
+    let value = cells[column.index].trim()
+    if (value === '') return null
+    try {
+      return parse(value)
+    } catch (error) {
+      throw new Error(`${(error as Error).message} in column "${column.name}" on line ${line}`, {
+        cause: error,
+      })
     }
+  }
 
-    function read<T>(
-      column: { name: string; index: number } | null,
-      parse: (value: string) => T
-    ): T | null {
-      if (column === null) return null
-      let value = cells[column.index].trim()
-      if (value === '') return null
-      try {
-        return parse(value)
-      } catch (error) {
-        throw new Error(`${(error as Error).message} in column "${column.name}" on line ${line}`, {
-          cause: error,
-        })
-      }
+  function required<T>(column: Column, parse: (value: string) => T) {
+    let value = read(column, parse)
+    if (value === null)
+      throw new Error(`Expected a value in column "${column.name}" on line ${line}`)
+    return value
+  }
+
+  let amount = (value: string) => parseDecimalAmount(value, { decimal: options.decimal })
+  let date = (value: string) => {
+    let date = dates.get(value)
+    if (date === undefined) {
+      date = parseDate(value, options.date)
+      dates.set(value, date)
     }
+    return date
+  }
+  let text = (value: string) => value
 
-    function required<T>(column: { name: string; index: number }, parse: (value: string) => T) {
-      let value = read(column, parse)
-      if (value === null)
-        throw new Error(`Expected a value in column "${column.name}" on line ${line}`)
-      return value
+  let signed: number
+  if ('index' in column.amount) {
+    signed = required(column.amount, amount)
+  } else {
+    let { credit, debit } = column.amount
+    let inflow = read(credit, amount)
+    let outflow = read(debit, amount)
+    if ((inflow === null) === (outflow === null)) {
+      throw new Error(
+        `Expected an amount in either column "${credit.name}" or "${debit.name}", got ${inflow === null ? 'neither' : 'both'} on line ${line}`
+      )
     }
-
-    let amount = (value: string) => parseDecimalAmount(value, { decimal: options.decimal })
-    let date = (value: string) => parseDate(value, options.date)
-    let text = (value: string) => value
-
-    let signed: number
-    if ('index' in column.amount) {
-      signed = required(column.amount, amount)
-    } else {
-      let { credit, debit } = column.amount
-      let inflow = read(credit, amount)
-      let outflow = read(debit, amount)
-      if ((inflow === null) === (outflow === null)) {
-        throw new Error(
-          `Expected an amount in either column "${credit.name}" or "${debit.name}", got ${inflow === null ? 'neither' : 'both'} on line ${line}`
-        )
-      }
-      if (inflow !== null && inflow < 0) {
-        throw new Error(`Expected a positive amount in column "${credit.name}" on line ${line}`)
-      }
-      // Banks write what goes out as a positive number in some exports and with a minus in others,
-      // such as KBC's `debet`. It's money that went out either way. Not `-Math.abs(…)`, because that
-      // results in `-0` when the debit is zero.
-      signed = inflow ?? 0 - Math.abs(outflow!)
+    if (inflow !== null && inflow < 0) {
+      throw new Error(`Expected a positive amount in column "${credit.name}" on line ${line}`)
     }
+    // Banks write what goes out as a positive number in some exports and with a minus in others,
+    // such as KBC's `debet`. It's money that went out either way. Not `-Math.abs(…)`, because that
+    // results in `-0` when the debit is zero.
+    signed = inflow ?? 0 - Math.abs(outflow!)
+  }
 
-    let address: string[] = []
-    for (let line of column.counterparty_address ?? []) {
-      let value = read(line, text)
-      if (value !== null) address.push(value)
-    }
-
-    transactions.push({
-      line,
-      account: read(column.account, text),
-      statement: read(column.statement, text),
-      bank_reference: read(column.bank_reference, text),
-      booking_date: required(column.booking_date, date),
-      value_date: read(column.value_date, date),
-      amount: signed,
-      currency: read(column.currency, parseCurrency),
-      balance: read(column.balance, amount),
-      counterparty: {
-        name: read(column.counterparty_name, text),
-        account: read(column.counterparty_account, text),
-        bic: read(column.counterparty_bic, text),
-        address: address.length > 0 ? address : null,
-      },
-      description: read(column.description, text),
-      communication: read(column.communication, text),
-      structured_communication: read(column.structured_communication, text),
-      cells,
-    })
+  let address: string[] = []
+  for (let line of column.counterparty_address ?? []) {
+    let value = read(line, text)
+    if (value !== null) address.push(value)
   }
 
   return {
-    preamble: rows.slice(0, headerAt).map((row) => row.cells),
-    header,
-    transactions,
+    line,
+    account: read(column.account, text),
+    statement: read(column.statement, text),
+    bank_reference: read(column.bank_reference, text),
+    booking_date: required(column.booking_date, date),
+    value_date: read(column.value_date, date),
+    amount: signed,
+    currency: read(column.currency, parseCurrency),
+    balance: read(column.balance, amount),
+    counterparty: {
+      name: read(column.counterparty_name, text),
+      account: read(column.counterparty_account, text),
+      bic: read(column.counterparty_bic, text),
+      address: address.length > 0 ? address : null,
+    },
+    description: read(column.description, text),
+    communication: read(column.communication, text),
+    structured_communication: read(column.structured_communication, text),
+    cells,
   }
 }

@@ -187,6 +187,15 @@ describe('parse', () => {
       'Datum;Bedrag\n01/02/2026;"1\n',
       'Expected a closing quote for the field that starts on line 2',
     ],
+    // A line that breaks as CSV comes before a value that doesn't read, wherever it is
+    [
+      'Datum;Bedrag;Datum\n30/02/2026;1\n01/02/2026;"1\n',
+      'Expected a closing quote for the field that starts on line 3',
+    ],
+    [
+      'Datum;Bedrag\n30/02/2026;1\n01/02/2026;"1\n',
+      'Expected a closing quote for the field that starts on line 3',
+    ],
     ['Datum;Bedrag\n01/02/2026;1"\n', 'Expected no quotes in a field without quotes on line 2'],
     [
       'Datum;Bedrag\n01/02/2026;"1"2\n',
