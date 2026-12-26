@@ -57,17 +57,20 @@ function isCheckedReference(value: string, maxLength: number) {
 
   // ISO 7064 MOD 97-10: with every letter written as a number (A = 10, …, Z = 35), the value read as
   // one number leaves 1 when divided by 97. It's computed one character at a time, because the number
-  // is far too large for a `number`.
+  // is far too large for a `number`. The remainder is only taken once the number reaches 8 digits,
+  // which leaves the same remainder and keeps it a small integer, which is faster than a `%` on every
+  // character.
   let remainder = 0
   for (let n = 0; n < value.length; n++) {
     let char = value.charCodeAt((n + 4) % value.length)
     if (isDigit(char)) {
-      remainder = (remainder * 10 + (char - ZERO)) % 97
+      remainder = remainder * 10 + (char - ZERO)
     } else if (isUpperLetter(char)) {
-      remainder = (remainder * 100 + (char - UPPER_A + 10)) % 97
+      remainder = remainder * 100 + (char - UPPER_A + 10)
     } else {
       return false
     }
+    if (remainder >= 10_000_000) remainder %= 97
   }
-  return remainder === 1
+  return remainder % 97 === 1
 }
