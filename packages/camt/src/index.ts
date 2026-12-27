@@ -159,11 +159,13 @@ function readMessage(document: Node) {
     throw elementError(`Expected a ${expected} message, got ${version}`, path(document))
   }
 
+  let group_header = required(message, 'GrpHdr', readGroupHeader)
   let name = statement !== null ? 'Stmt' : 'Rpt'
-  let records = all(message, name, (node) => readStatement(node, type))
+  let records = all(message, name, (node) =>
+    readStatement(node, type, isPaginated(group_header.pagination))
+  )
   if (records.length === 0) throw elementError(`Expected a ${name}`, path(message))
 
-  let group_header = required(message, 'GrpHdr', readGroupHeader)
   // Version 08 and later
   let supplementary_data = all(message, 'SplmtryData', readSupplementaryData)
   return type === 'statement'
@@ -202,7 +204,12 @@ function readPagination(node: Node) {
   }
 }
 
-function readStatement(node: Node, type: 'statement' | 'report') {
+// One page of more, whose entries are only part of what a summary may count
+function isPaginated(pagination: ReturnType<typeof readPagination> | null) {
+  return pagination !== null && (Number(pagination.page) !== 1 || !pagination.last)
+}
+
+function readStatement(node: Node, type: 'statement' | 'report', paginatedMessage: boolean) {
   let report = type === 'report'
   let statement = {
     id: required(node, 'Id', text),
@@ -230,8 +237,11 @@ function readStatement(node: Node, type: 'statement' | 'report') {
   if (!report && statement.balances.length === 0) {
     throw elementError(`Expected a Bal`, path(node))
   }
-  if (statement.summary)
+  // Banks differ on whether the summary of a page counts the page or the whole statement, so it's
+  // only checked when the entries are all there
+  if (statement.summary && !paginatedMessage && !isPaginated(statement.pagination)) {
     checkSummary(statement.summary, statement.entries, `${path(node)}/TxsSummry`)
+  }
 
   return statement
 }
@@ -390,7 +400,7 @@ function readBalance(node: Node) {
 
 // TotalTransactions2 and later
 function readSummary(node: Node) {
-  let count = (node: Node) => optional(node, 'NbOfNtries', (node) => Number(digits(node)))
+  let count = (node: Node) => optional(node, 'NbOfNtries', number)
   let sum = (node: Node) => optional(node, 'Sum', decimalAmount)
   let totals = (node: Node) => ({ count: count(node), sum: sum(node) })
 
@@ -439,37 +449,85 @@ type Totals = {
   net?: { amount: number; credit_debit: CreditDebit | null } | null
 }
 
-// The summary counts the entries of this statement, without regard to their currency
+// The summary counts the entries of this statement, without regard to their currency. The entries
+// are tallied once, by bank transaction code as well, so a summary of many groups is checked in
+// linear time, also when they repeat a code.
 function checkSummary(summary: ReturnType<typeof readSummary>, entries: ReadEntry[], path: string) {
-  checkTotals(summary.total, entries, `${path}/TtlNtries`)
-  checkTotals(summary.credits, credits(entries), `${path}/TtlCdtNtries`)
-  checkTotals(summary.debits, debits(entries), `${path}/TtlDbtNtries`)
+  let all = newTallies()
+  let byCode = new Map<string, Tallies>()
+  let groups = summary.per_bank_transaction_code
+  for (let entry of entries) {
+    addEntry(all, entry)
+    if (groups.length > 0) {
+      for (let key of codeKeys(entry.bank_transaction_code)) {
+        let tallies = byCode.get(key)
+        if (tallies === undefined) byCode.set(key, (tallies = newTallies()))
+        addEntry(tallies, entry)
+      }
+    }
+  }
+
+  checkTotals(summary.total, all, `${path}/TtlNtries`)
+  checkTotals(summary.credits, only(all.credits), `${path}/TtlCdtNtries`)
+  checkTotals(summary.debits, only(all.debits), `${path}/TtlDbtNtries`)
 
   // A forecast counts entries that aren't in the statement yet, and the date of a group doesn't say
   // whether it's the booking date or the value date of its entries, so those groups stay unchecked
-  summary.per_bank_transaction_code.forEach((group, i) => {
+  groups.forEach((group, i) => {
     if (group.forecast === true || group.date !== null) return
-    let found = entries.filter((entry) =>
-      isSameCode(group.bank_transaction_code, entry.bank_transaction_code)
-    )
+    let found = byCode.get(codeKey(group.bank_transaction_code)) ?? newTallies()
     let groupPath = `${path}/TtlNtriesPerBkTxCd[${i + 1}]`
     checkTotals(group, found, groupPath)
-    checkTotals(group.credits, credits(found), `${groupPath}/CdtNtries`)
-    checkTotals(group.debits, debits(found), `${groupPath}/DbtNtries`)
+    checkTotals(group.credits, only(found.credits), `${groupPath}/CdtNtries`)
+    checkTotals(group.debits, only(found.debits), `${groupPath}/DbtNtries`)
   })
 }
 
-function checkTotals(totals: Totals | null, entries: ReadEntry[], path: string) {
+// How many entries there are and what they add up to. The sum is `null` past the safe integers,
+// where it would be rounded and could match a wrong total.
+type Tally = { count: number; sum: number | null }
+type Tallies = { all: Tally; credits: Tally; debits: Tally }
+
+function newTallies(): Tallies {
+  return { all: { count: 0, sum: 0 }, credits: { count: 0, sum: 0 }, debits: { count: 0, sum: 0 } }
+}
+
+function addEntry(tallies: Tallies, entry: ReadEntry) {
+  for (let tally of [
+    tallies.all,
+    entry.credit_debit === 'CRDT' ? tallies.credits : tallies.debits,
+  ]) {
+    tally.count += 1
+    if (tally.sum !== null) {
+      tally.sum += entry.amount.value
+      if (!Number.isSafeInteger(tally.sum)) tally.sum = null
+    }
+  }
+}
+
+// The tallies of only the credits or only the debits
+function only(tally: Tally): Tallies {
+  return { all: tally, credits: tally, debits: tally }
+}
+
+function checkTotals(totals: Totals | null, tallies: Tallies, path: string) {
   if (totals === null) return
 
-  if (totals.count !== null && totals.count !== entries.length) {
+  let sum = (tally: Tally) => {
+    if (tally.sum === null) {
+      throw elementError(`Expected entries that add up to a smaller amount`, path)
+    }
+    return tally.sum
+  }
+
+  if (totals.count !== null && totals.count !== tallies.all.count) {
     throw elementError(
-      `Expected ${entries.length} entries, got ${totals.count}`,
+      `Expected ${tallies.all.count} entries, got ${totals.count}`,
       `${path}/NbOfNtries`
     )
   }
   if (totals.sum !== null) {
-    let expected = sum(entries, path)
+    let expected = sum(tallies.all)
     if (totals.sum !== expected) {
       throw elementError(
         `Expected a sum of ${formatAmount(expected)}, got ${formatAmount(totals.sum)}`,
@@ -479,7 +537,7 @@ function checkTotals(totals: Totals | null, entries: ReadEntry[], path: string) 
   }
   if (totals.net) {
     let { amount, credit_debit } = totals.net
-    let expected = sum(credits(entries), path) - sum(debits(entries), path)
+    let expected = sum(tallies.credits) - sum(tallies.debits)
     let found = credit_debit === 'DBIT' ? 0 - amount : amount
     if (found !== expected) {
       throw elementError(
@@ -490,44 +548,21 @@ function checkTotals(totals: Totals | null, entries: ReadEntry[], path: string) 
   }
 }
 
-function credits(entries: ReadEntry[]) {
-  return entries.filter((entry) => entry.credit_debit === 'CRDT')
+// An entry is in a group when it has the codes of the group: the domain, the proprietary code, or
+// both. So an entry is tallied under each of those.
+function codeKeys({ domain, proprietary }: ReadEntry['bank_transaction_code']) {
+  let keys = []
+  if (domain !== null) keys.push(codeKey({ domain, proprietary: null }))
+  if (proprietary !== null) keys.push(codeKey({ domain: null, proprietary }))
+  if (domain !== null && proprietary !== null) keys.push(codeKey({ domain, proprietary }))
+  return keys
 }
 
-function debits(entries: ReadEntry[]) {
-  return entries.filter((entry) => entry.credit_debit === 'DBIT')
-}
-
-// Past the safe integers, a total would be rounded and could match a wrong one
-function sum(entries: ReadEntry[], path: string) {
-  let total = 0
-  for (let entry of entries) {
-    total += entry.amount.value
-    if (!Number.isSafeInteger(total)) {
-      throw elementError(`Expected entries that add up to a smaller amount`, path)
-    }
-  }
-  return total
-}
-
-// An entry is in a group when it has the codes of the group, the domain, the proprietary code, or
-// both
-function isSameCode(
-  group: ReadEntry['bank_transaction_code'],
-  entry: ReadEntry['bank_transaction_code']
-) {
-  let { domain, proprietary } = group
-  return (
-    (domain === null ||
-      (entry.domain !== null &&
-        entry.domain.code === domain.code &&
-        entry.domain.family.code === domain.family.code &&
-        entry.domain.family.sub_family === domain.family.sub_family)) &&
-    (proprietary === null ||
-      (entry.proprietary !== null &&
-        entry.proprietary.code === proprietary.code &&
-        entry.proprietary.issuer === proprietary.issuer))
-  )
+function codeKey({ domain, proprietary }: ReadEntry['bank_transaction_code']) {
+  return JSON.stringify([
+    domain && [domain.code, domain.family.code, domain.family.sub_family],
+    proprietary && [proprietary.code, proprietary.issuer],
+  ])
 }
 
 // ReportEntry2 and later
@@ -598,7 +633,7 @@ function readBatch(node: Node) {
   return {
     message_id: optional(node, 'MsgId', text),
     payment_information_id: optional(node, 'PmtInfId', text),
-    number_of_transactions: optional(node, 'NbOfTxs', (node) => Number(digits(node))),
+    number_of_transactions: optional(node, 'NbOfTxs', number),
     total_amount: optional(node, 'TtlAmt', amount),
     credit_debit: optional(node, 'CdtDbtInd', creditDebit),
   }
@@ -1194,6 +1229,15 @@ function digits(node: Node) {
   return found
 }
 
+// Max15NumericText as a number. More digits would make a number that's rounded or `Infinity`.
+function number(node: Node) {
+  let found = digits(node)
+  if (found.length > 15) {
+    throw elementError(`Expected at most 15 digits, got ${quote(found)}`, path(node))
+  }
+  return Number(found)
+}
+
 // Max15PlusSignedNumericText: an optional `+` and at most 15 digits
 function signedDigits(node: Node) {
   let found = value(node)
@@ -1303,9 +1347,13 @@ function signedDecimalAmount(node: Node) {
 // PercentageRate and BaseOneRate are rates, not money, so they stay regular numbers
 function rate(node: Node) {
   let found = value(node)
-  if (decimal(found) === null)
+  let rate = Number(found)
+  // Hundreds of digits make a rate that's `Infinity`
+  if (decimal(found) === null || !Number.isFinite(rate)) {
     throw elementError(`Expected a rate, got ${quote(found)}`, path(node))
-  return Number(found)
+  }
+  // Not `-0` for a rate of `-0`
+  return rate === 0 ? 0 : rate
 }
 
 // ISODate: an `xs:date`, `YYYY-MM-DD`. A time zone after it doesn't change the calendar date, so

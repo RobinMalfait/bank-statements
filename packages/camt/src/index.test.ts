@@ -855,6 +855,25 @@ describe('throws with the element', () => {
     expect(() => parse(VERSION_08.replace(search, replace))).toThrowError(parseError(message))
   })
 
+  it.each([
+    ['<NtryDtls>', '<NtryDtls><Btch><NbOfTxs>1234567890123456</NbOfTxs></Btch>'],
+    [
+      '<Ntry>',
+      '<TxsSummry><TtlNtries><NbOfNtries>1234567890123456</NbOfNtries></TtlNtries></TxsSummry><Ntry>',
+    ],
+  ])('with a count of more than 15 digits, which would be rounded, in %s', (search, replace) => {
+    expect(() => parse(VERSION_08.replace(search, replace))).toThrowError(
+      'Expected at most 15 digits, got "1234567890123456"'
+    )
+  })
+
+  it('with a rate too large to be a number', () => {
+    let xml = VERSION_08.replace('</Chrgs>', `</Chrgs>${interest(`1${'0'.repeat(400)}`)}`)
+    expect(() => parse(xml)).toThrowError(
+      'Expected a rate, got "1000000000000000000000000000000000000000…" in Document/BkToCstmrStmt/Stmt[1]/Ntry[1]/Intrst[1]/Rcrd[1]/Rate[1]/Tp/Pctg'
+    )
+  })
+
   // Only the start of the zone, which can be a long text with someone's payments
   it('with the start of a long value', () => {
     let xml = VERSION_08.replace('12.50</Amt>', `12.50 ${'for rent '.repeat(1000)}</Amt>`)
@@ -871,6 +890,11 @@ describe('throws with the element', () => {
     )
   })
 })
+
+// An interest of the entry in VERSION_08, at a percentage
+function interest(percentage: string) {
+  return `<Intrst><Rcrd><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Rate><Tp><Pctg>${percentage}</Pctg></Tp></Rate></Rcrd></Intrst>`
+}
 
 // The bank transaction code of the entry in VERSION_08
 const ESCT =
@@ -934,6 +958,52 @@ describe('checks the summary', () => {
     expect(() => parse(summary(totals))).toThrowError(parseError(message))
   })
 
+  // A page may count only its own entries or the whole statement, so neither is refused
+  let page = '<StmtPgntn><PgNb>1</PgNb><LastPgInd>true</LastPgInd></StmtPgntn>'
+  it.each([
+    ['a statement page', '<StmtPgntn><PgNb>2</PgNb><LastPgInd>true</LastPgInd></StmtPgntn>', ''],
+    [
+      'a first page of more',
+      '<StmtPgntn><PgNb>1</PgNb><LastPgInd>false</LastPgInd></StmtPgntn>',
+      '',
+    ],
+    ['a message page', page, '<MsgPgntn><PgNb>2</PgNb><LastPgInd>false</LastPgInd></MsgPgntn>'],
+  ])("doesn't check the summary of %s", (_, statementPage, messagePage) => {
+    let xml = summary('<TtlNtries><NbOfNtries>9</NbOfNtries></TtlNtries>')
+      .replace(page, statementPage)
+      .replace('</CreDtTm>', `</CreDtTm>${messagePage}`)
+    expect(() => parse(xml)).not.toThrow()
+  })
+
+  it('checks the summary of a statement on a single page', () => {
+    expect(() =>
+      parse(summary('<TtlNtries><NbOfNtries>9</NbOfNtries></TtlNtries>').replace(page, ''))
+    ).toThrowError('Expected 1 entries, got 9')
+  })
+
+  // Every group looked through every entry: 20,000 groups took 8 seconds, and as many groups of
+  // one code still took 5 seconds for 8,000
+  it.each([
+    ['distinct codes', (i: number) => `C${i}`, () => 1],
+    ['one code', () => 'PAY', (n: number) => n],
+  ])('checks thousands of groups with %s in linear time', (_, code, count) => {
+    let entry = (i: number) =>
+      `<Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BkTxCd><Prtry><Cd>${code(i)}</Cd></Prtry></BkTxCd></Ntry>`
+    let group = (i: number, n: number) =>
+      `<TtlNtriesPerBkTxCd><NbOfNtries>${count(n)}</NbOfNtries><Sum>${count(n)}</Sum><BkTxCd><Prtry><Cd>${code(i)}</Cd></Prtry></BkTxCd></TtlNtriesPerBkTxCd>`
+    let groups = (n: number) => {
+      let range = Array.from({ length: n }, (_, i) => i)
+      return VERSION_08.replace(
+        /<Ntry>[\s\S]*<\/Ntry>/,
+        `<TxsSummry>${range.map((i) => group(i, n)).join('')}</TxsSummry>${range.map(entry).join('')}`
+      )
+    }
+    let read = (xml: string) => parse(xml)
+
+    expect(() => read(groups(4_000))).not.toThrow()
+    expect(growth(groups, read, 1_000)).toBeLessThan(10)
+  })
+
   // Version 02 writes the net amount with a sign when it has no credit debit indicator
   it('accepts a negative net amount without a credit debit indicator', () => {
     let [statement] = statements(
@@ -974,6 +1044,12 @@ describe('checks the summary', () => {
       'Expected entries that add up to a smaller amount in Document/BkToCstmrStmt/Stmt[1]/TxsSummry/TtlNtries'
     )
   })
+})
+
+it('reads a rate of -0 as 0', () => {
+  let [statement] = statements(VERSION_08.replace('</Chrgs>', `</Chrgs>${interest('-0.0')}`))
+  let [{ rates }] = statement.entries[0].interest?.records ?? []
+  expect(Object.is(rates[0].value, 0)).toBe(true)
 })
 
 describe('sniff', () => {
