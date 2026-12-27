@@ -97,6 +97,14 @@ confirm them. Only the
 columns of amounts, and those whose name it doesn't know, settle the decimal mark, so a reference
 like `12.34` doesn't. Files without a header aren't supported.
 
+The booking date and the amount come from columns that fill every row, because `parse` requires
+them. `guess` throws rather than guess wrong money: on a column named as the amount whose values
+aren't amounts or that has a blank, instead of taking another column's numbers, and on an amount
+whose sign doesn't agree with a column of `Debit` and `Credit` next to it, such as one without a
+sign, which `parse` can't read, or a value that isn't a direction in a column named after both,
+such as `Debit/Credit`. It checks those in the first 200 rows, which it reads. A column named only
+`Amount` comes before one with a longer name, such as `Fee amount`.
+
 ## Specification
 
 [RFC 4180](./resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),

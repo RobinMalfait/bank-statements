@@ -86,7 +86,8 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     // An optional column can be given as `undefined`, which `strict` allows
     if (value === undefined) continue
     if (typeof value === 'string') names.push(value)
-    else if (Array.isArray(value)) names.push(...value)
+    // Without spreading, which runs out of stack for a very wide file
+    else if (Array.isArray(value)) for (let name of value) names.push(name)
     else names.push(value.credit, value.debit)
   }
   let preamble: string[][] = []
@@ -94,9 +95,10 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   while (true) {
     headerRow = reader.next()
     if (headerRow === null) break
-    let { cells } = headerRow
-    if (names.every((name) => cells.some((cell) => cell.trim() === name))) break
-    preamble.push(cells)
+    // A set, so a wide header isn't searched once for every column name
+    let cells = new Set(headerRow.cells.map((cell) => cell.trim()))
+    if (names.every((name) => cells.has(name))) break
+    preamble.push(headerRow.cells)
   }
   if (headerRow === null) {
     throw new ParseError(
@@ -137,9 +139,17 @@ type Column = { name: string; index: number }
 type ColumnIndexes = ReturnType<typeof indexColumns>
 
 function indexColumns(columns: Columns, header: string[], headerLine: number) {
+  // Each name's first column, and whether another column has it too, read once for every column
+  let first = new Map<string, number>()
+  let repeated = new Set<string>()
+  for (let [index, name] of header.entries()) {
+    if (first.has(name)) repeated.add(name)
+    else first.set(name, index)
+  }
+
   function indexOf(name: string) {
-    let index = header.indexOf(name)
-    if (header.indexOf(name, index + 1) !== -1) {
+    let index = first.get(name) ?? -1
+    if (repeated.has(name)) {
       throw new ParseError(`Expected one column "${name}", got several on line ${headerLine}`, {
         type: 'line',
         line: headerLine,

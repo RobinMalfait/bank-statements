@@ -587,7 +587,9 @@ it('guesses options that parse accepts, also when columns share a name', async (
           guessed = guess(text)
         } catch (error) {
           // A copy of `Datum` or `Bedrag` can leave no column to read them from
-          expect((error as Error).message).toMatch(/^Expected a column with (dates|amounts) /)
+          expect((error as Error).message).toMatch(
+            /^Expected (a column with (dates|amounts) |one column named as the amount,)/
+          )
           return
         }
         expect(parse(text, guessed.options).transactions).toHaveLength(rows.length)

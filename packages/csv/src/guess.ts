@@ -45,6 +45,26 @@ type Name =
   | { kind: 'has'; words: string[] }
   | { kind: 'both'; words: string[]; and: string[] }
 
+// The names of an amount column, as a whole or in a longer name such as `Fee amount`
+const AMOUNT = ['bedrag', 'montant', 'amount', 'betrag']
+
+// A column named after both directions, such as `Debit/Credit`, `D/C` or `Af/Bij`
+function isDirectionName(name: string) {
+  let words: string[] = []
+  let word = ''
+  for (let character of `${name} `) {
+    let code = character.charCodeAt(0)
+    if (code >= 0x61 && code <= 0x7a) {
+      word += character
+    } else if (word !== '') {
+      words.push(word)
+      word = ''
+    }
+  }
+  let found = new Set(words.map((word) => DIRECTIONS.get(word)))
+  return found.has(-1) && found.has(1)
+}
+
 let is = (...words: string[]): Name => ({ kind: 'is', words })
 let has = (...words: string[]): Name => ({ kind: 'has', words })
 let both = (words: string[], and: string[]): Name => ({ kind: 'both', words, and })
@@ -75,13 +95,40 @@ const NAMES: [Role, Kind, Name][] = [
   ['value_date', 'date', has('valut', 'value date', 'valuedate', 'valeur', 'wertstellung')],
   ['booking_date', 'date', has('datum', 'date', 'buchung')],
   ['balance', 'amount', has('saldo', 'solde', 'balance', 'kontostand')],
-  ['credit', 'amount', is('credit', 'bij', 'in', 'money in', 'paid in', 'inflow', 'haben')],
+  [
+    'credit',
+    'amount',
+    is(
+      'credit',
+      'credits',
+      'bij',
+      'in',
+      'money in',
+      'paid in',
+      'inflow',
+      'deposit',
+      'deposits',
+      'haben'
+    ),
+  ],
   [
     'debit',
     'amount',
-    is('debet', 'debit', 'af', 'out', 'money out', 'paid out', 'outflow', 'soll'),
+    is(
+      'debet',
+      'debit',
+      'debits',
+      'af',
+      'out',
+      'money out',
+      'paid out',
+      'outflow',
+      'withdrawal',
+      'withdrawals',
+      'soll'
+    ),
   ],
-  ['amount', 'amount', has('bedrag', 'montant', 'amount', 'betrag')],
+  ['amount', 'amount', has(...AMOUNT)],
   ['currency', 'currency', has('munt', 'devies', 'valuta', 'currency', 'devise', 'wahrung')],
   ['counterparty_bic', 'text', has('bic', 'swift')],
   [
@@ -145,6 +192,24 @@ const NAMES: [Role, Kind, Name][] = [
   ['description', 'text', has('omschrijving', 'description', 'libelle', 'detail', 'buchungstext')],
   ['description', 'text', has('transactie', 'type', 'operation', 'verrichting')],
 ]
+
+// The words and letters an export writes in a column that says which way an amount went: -1 for money
+// out, 1 for money in
+const DIRECTIONS = new Map([
+  ['d', -1],
+  ['debit', -1],
+  ['debet', -1],
+  ['af', -1],
+  ['dbit', -1],
+  ['soll', -1],
+  ['dr', -1],
+  ['c', 1],
+  ['credit', 1],
+  ['bij', 1],
+  ['crdt', 1],
+  ['haben', 1],
+  ['cr', 1],
+])
 
 const SPACE = 0x20
 const NO_BREAK_SPACE = 0xa0
@@ -267,18 +332,41 @@ export function guess(input: string | Uint8Array): Guess {
     taken.add(index)
   }
 
+  // `parse` requires the booking date and a signed amount on every row, so a column that holds them
+  // has to have them all
+  let isFull = (index: number) => values[index].length === body.length
+  // The columns named as the amount that `parse` would refuse: ones that don't hold amounts, or
+  // have a blank
+  let refused: number[] = []
+
+  // A column named only `Amount` is the amount before one with a longer name, such as `Fee amount`,
+  // and two of them can't be told apart
+  let isExactAmount = (index: number) => AMOUNT.includes(names[index])
+  if (all.filter(isExactAmount).length > 1) {
+    throw new ParseError(
+      `Expected one column named as the amount, got several in the header on line ${header.line}`,
+      { type: 'line', line: header.line }
+    )
+  }
+  let byAmountName = [
+    ...usable.filter(isExactAmount),
+    ...usable.filter((index) => !isExactAmount(index)),
+  ]
+
   for (let [role, kind, pattern] of NAMES) {
-    for (let index of usable) {
-      if (taken.has(index) || !matches(names[index], pattern) || !fits(kind, index)) continue
+    for (let index of role === 'amount' ? byAmountName : usable) {
+      if (taken.has(index) || !matches(names[index], pattern)) continue
+      let full = isFull(index) || (role !== 'booking_date' && role !== 'amount')
+      if (!fits(kind, index) || !full) {
+        if (role === 'amount') refused.push(index)
+        continue
+      }
       if (found.has(role) && role !== 'counterparty_address') continue
       take(role, index)
     }
   }
 
   let free = () => usable.filter((index) => !taken.has(index))
-  // `parse` requires the booking date and a signed amount on every row, so a column that only its
-  // values make one has to have them all
-  let isFull = (index: number) => values[index].length === body.length
 
   if (!found.has('booking_date')) {
     let index = free().find((index) => isDate(index) && isFull(index))
@@ -287,12 +375,48 @@ export function guess(input: string | Uint8Array): Guess {
 
   let amount: Columns['amount'] | null = null
   let one = (role: Role) => found.get(role)?.[0]
+
+  // Without another column named as the amount, nor named credits and debits, a column named as the
+  // amount that `parse` would refuse is still the amount, unless it's taken as something else, such
+  // as `Amount currency`. Taking another column's numbers instead, such as a fee's, would book the
+  // wrong money.
+  // A column named only `Amount` is the amount, also when a longer name such as `Fee amount` fills
+  // every row.
+  let index =
+    refused.find((index) => AMOUNT.includes(names[index])) ??
+    (one('amount') === undefined && !(found.has('credit') && found.has('debit'))
+      ? refused.find((index) => !taken.has(index))
+      : undefined)
+  if (index !== undefined) {
+    if (values[index].length > 0 && !isAmount(index)) {
+      let row = body.find((row) => {
+        let value = row.cells[index].trim()
+        return value !== '' && !isAmountIn(value, decimal.mark)
+      })
+      throw new ParseError(
+        `Expected amounts with the decimal mark of the others in column ${index + 1}, which is named as the amount, on line ${row?.line ?? header.line}`,
+        { type: 'line', line: row?.line ?? header.line }
+      )
+    }
+    let row = body.find((row) => row.cells[index].trim() === '')
+    throw new ParseError(
+      `Expected an amount in column ${index + 1}, which is named as the amount, on line ${row?.line ?? header.line}`,
+      { type: 'line', line: row?.line ?? header.line }
+    )
+  }
+
+  let hasMinus = (index: number) =>
+    values[index].some((value) => parseDecimalAmount(value, { decimal: decimal.mark }) < 0)
+  // The columns `parse` reads the amount from: one signed amount, or a credit and a debit
+  let money: number | [number, number] | undefined
   let named = one('amount')
   let credit = one('credit')
   let debit = one('debit')
   if (named !== undefined) {
+    money = named
     amount = header.cells[named].trim()
   } else if (credit !== undefined && debit !== undefined) {
+    money = [credit, debit]
     amount = { credit: header.cells[credit].trim(), debit: header.cells[debit].trim() }
   } else {
     let amounts = free().filter(isAmount)
@@ -303,16 +427,35 @@ export function guess(input: string | Uint8Array): Guess {
     // lookup away instead of a comparison with every other column.
     let filled = (index: number, empty: string, value: string) =>
       body.map((row) => (row.cells[index].trim() === '' ? empty : value)).join('')
-    let byRows = new Map<string, number[]>()
+    // Money in is never negative, so two columns that both have minuses aren't in and out. So the
+    // columns that fill each pattern of rows are listed twice, all of them and those without
+    // minuses, in order. A search only ever looks further in them than the one before, because it
+    // looks for a column after its own, so each list is read once.
+    let negative = new Map(amounts.map((index) => [index, hasMinus(index)]))
+    type Bucket = { indexes: number[]; at: number }
+    let anyByRows = new Map<string, Bucket>()
+    let positiveByRows = new Map<string, Bucket>()
+    let add = (byRows: Map<string, Bucket>, key: string, index: number) => {
+      let bucket = byRows.get(key)
+      if (bucket) bucket.indexes.push(index)
+      else byRows.set(key, { indexes: [index], at: 0 })
+    }
+    let after = (bucket: Bucket | undefined, first: number) => {
+      if (bucket === undefined) return undefined
+      while (bucket.at < bucket.indexes.length && bucket.indexes[bucket.at] <= first) {
+        bucket.at += 1
+      }
+      return bucket.indexes[bucket.at]
+    }
     for (let index of amounts) {
       let key = filled(index, '0', '1')
-      let indexes = byRows.get(key)
-      if (indexes) indexes.push(index)
-      else byRows.set(key, [index])
+      add(anyByRows, key, index)
+      if (!negative.get(index)) add(positiveByRows, key, index)
     }
     let pair: [number, number] | undefined
     for (let first of amounts) {
-      let second = byRows.get(filled(first, '1', '0'))?.find((index) => index > first)
+      let byRows = negative.get(first) ? positiveByRows : anyByRows
+      let second = after(byRows.get(filled(first, '1', '0')), first)
       if (second !== undefined) {
         pair = [first, second]
         break
@@ -320,12 +463,10 @@ export function guess(input: string | Uint8Array): Guess {
     }
     if (pair) {
       let [first, second] = pair
-      let minus = values[second].some(
-        (value) => parseDecimalAmount(value, { decimal: decimal.mark }) < 0
-      )
-      let [debit, credit] = minus ? [second, first] : [first, second]
+      let [debit, credit] = negative.get(second) ? [second, first] : [first, second]
       take('debit', debit)
       take('credit', credit)
+      money = [credit, debit]
       amount = { credit: header.cells[credit].trim(), debit: header.cells[debit].trim() }
     } else {
       // A signed amount has minuses and cents, unlike a running balance or a number that counts
@@ -339,7 +480,62 @@ export function guess(input: string | Uint8Array): Guess {
       }
       if (best !== null) {
         take('amount', best.index)
+        money = best.index
         amount = header.cells[best.index].trim()
+      }
+    }
+  }
+
+  // A column of `Debit` and `Credit` says which way an amount went. An amount whose sign says
+  // otherwise, or that has no sign next to a `Debit`, would be booked as money in while it went out.
+  // Every such column is checked, because a reference can hold those words as well. A column of only
+  // `D` or only `C` can be a code of something else, unless it's named after both directions, such
+  // as `Debit/Credit`. Then every value has to be a direction.
+  let directions = all.filter((index) => {
+    let column = values[index].map(normalize)
+    if (isDirectionName(names[index])) {
+      let row = body.find((row) => {
+        let value = normalize(row.cells[index])
+        return value !== '' && !DIRECTIONS.has(value)
+      })
+      if (row !== undefined) {
+        throw new ParseError(
+          `Expected debit or credit in column ${index + 1}, which says whether an amount goes in or out, on line ${row.line}`,
+          { type: 'line', line: row.line }
+        )
+      }
+      return true
+    }
+    return (
+      column.length > 0 &&
+      column.every((value) => DIRECTIONS.has(value)) &&
+      (column.some((value) => value.length > 1) || new Set(column).size > 1)
+    )
+  })
+  // The sign `parse` gives each row: of the amount, or + for a credit and - for a debit
+  let signOf = (row: Row, index: number) => {
+    let value = row.cells[index].trim()
+    return value === '' ? 0 : Math.sign(parseDecimalAmount(value, { decimal: decimal.mark }))
+  }
+  if (money !== undefined) {
+    for (let row of body) {
+      let sign =
+        typeof money === 'number'
+          ? signOf(row, money)
+          : signOf(row, money[0]) !== 0
+            ? 1
+            : signOf(row, money[1]) !== 0
+              ? -1
+              : 0
+      if (sign === 0) continue
+      for (let index of directions) {
+        let direction = DIRECTIONS.get(normalize(row.cells[index]))
+        if (direction !== undefined && direction !== sign) {
+          throw new ParseError(
+            `Expected the sign of the amount to agree with column ${index + 1}, which says whether it goes in or out, on line ${row.line}`,
+            { type: 'line', line: row.line }
+          )
+        }
       }
     }
   }
@@ -414,7 +610,8 @@ export function guess(input: string | Uint8Array): Guess {
       null
     )
   }
-  let date = formats[0]
+  // A copy, so an app that changes the guess doesn't change the next one
+  let date = { ...formats[0] }
 
   let assumed: Guess['assumed'] = []
   // `parseDate` reads a 2-digit year at the end only, so a column without a 4-digit year could have
@@ -527,11 +724,18 @@ function readMarks(value: string): DecimalMark | null {
   let says: DecimalMark | null
   if (commas > 0 && points > 0) says = mark
   else if (commas + points > 1) says = other
-  else says = value.length - last - 1 === 3 ? null : mark
+  // `1.234` could be either, but `1234.567` can't group thousands: a group has at most 3 digits
+  else says = value.length - last - 1 === 3 && digitsBefore(value, last) <= 3 ? null : mark
 
   // Only when it's an amount with that mark, so `01.02.26` doesn't say comma, since its points
   // don't separate groups of 3 digits
   return says !== null && isAmountIn(value, says) ? says : null
+}
+
+function digitsBefore(value: string, end: number) {
+  let count = 0
+  for (let i = 0; i < end; i++) if (isDigit(value.charCodeAt(i))) count++
+  return count
 }
 
 // A name that holds money as `NAMES` reads it, or one it doesn't know. The first name that fits a
