@@ -88,10 +88,15 @@ describe('Wise MT940 (unverified)', () => {
       bic: null,
       currency: 'JPY',
     })
-    expect(statement.transactions.map(({ bank_reference }) => bank_reference)).toEqual([
-      'CARD-3802617048',
-      'TRANSFER-2134191896',
-      'TRANSFER-2081544402',
+    expect(
+      statement.transactions.map(({ bank_reference, additional_information }) => [
+        bank_reference,
+        additional_information,
+      ])
+    ).toEqual([
+      ['CARD-3802617048', null],
+      ['TRANSFER-2134191896', null],
+      ['TRANSFER-2081544402', null],
     ])
   })
 })

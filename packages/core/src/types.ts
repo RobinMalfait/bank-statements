@@ -86,6 +86,11 @@ export type Transaction<Source = unknown> = {
   instructed_amount: { amount: number; currency: string; rate: number | null } | null
   counterparty: Party
   communication: Communication | null
+  /**
+   * What the bank writes about the transaction besides the communication between the parties, such
+   * as a card payment's terminal and time: ISO 20022's `AddtlTxInf` or `AddtlNtryInf`
+   */
+  additional_information: string | null
   /** The parts of a batch, already included in `amount`: CODA's details, CAMT's `TxDtls` */
   details: Transaction<Source>[]
   source: Source

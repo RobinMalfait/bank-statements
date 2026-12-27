@@ -67,6 +67,7 @@ describe('maps the Febelfin examples', () => {
         ultimate: null,
       },
       communication: { type: 'unstructured', value: 'INV 2150135' },
+      additional_information: null,
       details: [],
       source: statements(sample('febelfin.xml'))[0].entries[0],
     })
@@ -336,6 +337,7 @@ describe('maps version 08', () => {
         ultimate: 'Utility group',
       },
       communication: { type: 'structured', scheme: 'RF', reference: 'RF18539007547034' },
+      additional_information: null,
       details: [],
       source: statements(VERSION_08)[0].entries[0],
     })

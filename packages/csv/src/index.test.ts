@@ -549,6 +549,7 @@ describe('toStatements', () => {
         ultimate: null,
       },
       communication: { type: 'structured', scheme: 'BE', reference: '090933755493' },
+      additional_information: null,
       details: [],
       source: table.transactions[0],
     })
@@ -562,6 +563,31 @@ describe('toStatements', () => {
       scheme: 'BE',
       reference: '090933755493',
     })
+  })
+
+  // KBC writes a card payment's terminal in `Omschrijving`, and no communication
+  it("keeps the bank's description apart from the communication", () => {
+    let table = parse(
+      'Datum;Bedrag;Omschrijving;Vrije mededeling\n14/01/2026;-8,45;BETALING VIA BANCONTACT 14-01 BAKKERIJ;\n15/01/2026;-2,00;;Koffie\n',
+      {
+        ...options,
+        columns: {
+          booking_date: 'Datum',
+          amount: 'Bedrag',
+          description: 'Omschrijving',
+          communication: 'Vrije mededeling',
+        },
+      }
+    )
+
+    expect(
+      toStatements(table, { account: 'BE68539007547034', currency: 'EUR' })[0].transactions.map(
+        ({ communication, additional_information }) => ({ communication, additional_information })
+      )
+    ).toEqual([
+      { communication: null, additional_information: 'BETALING VIA BANCONTACT 14-01 BAKKERIJ' },
+      { communication: { type: 'unstructured', value: 'Koffie' }, additional_information: null },
+    ])
   })
 
   it('reads a creditor reference, and a row without a communication', () => {
