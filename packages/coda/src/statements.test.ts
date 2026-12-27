@@ -403,6 +403,74 @@ it('should map the ultimate debtor of a credit and the ultimate creditor of a de
   ])
 })
 
+it('should name the terminal as the counterparty of a card payment without one', () => {
+  // 113 = ATM/POS debit: masked PAN (16), card scheme (1), terminal number (6), sequence number (6),
+  // date and time (10), transaction type (1), terminal name (16) and city (10)
+  // 114 = POS credit: card scheme (1), POS number (6), period number (3), sequence number (6), date
+  // and time (10), transaction type (1), terminal name (16) and city (10)
+  let debit = (name: string, type = '5') =>
+    '113' +
+    '1234XXXXXXXX5678' +
+    '1' +
+    '000123' +
+    '000001' +
+    '2412261405' +
+    type +
+    name.padEnd(16) +
+    'GENT'.padEnd(10)
+  let credit =
+    '114' +
+    '1' +
+    'POS001' +
+    '001' +
+    '000002' +
+    '2412261410' +
+    '5' +
+    'BAKKERIJ MARIE'.padEnd(16) +
+    'BRUGGE'.padEnd(10)
+  let card = (id: string, amount: number, communication: string, name?: string) => ({
+    amount,
+    records: movement({ id, amount, type: '1', structured: true, communication, name }),
+  })
+
+  let [statement] = toStatements(
+    parse(
+      file([
+        card('00010000', -12500, debit('DELHAIZE GENT')),
+        // A shop's own sale, at its own terminal
+        card('00020000', 4500, credit),
+        // The name record 2.3 writes stays the counterparty
+        card('00030000', -2000, debit('SHELL 1234'), 'SHELL BELGIUM'),
+        // An ATM isn't the other side of a withdrawal (transaction type 1)
+        card('00040000', -5000, debit('ATM GENT', '1')),
+        // Nor is the terminal when communication 001 names the counterparty
+        {
+          amount: -3000,
+          records: [
+            ...movement({
+              id: '00050000',
+              amount: -3000,
+              type: '1',
+              structured: true,
+              communication: debit('DELHAIZE 1234'),
+              link: true,
+            }),
+            ...information('00050001', `001${'DELHAIZE LE LION NV'.padEnd(70)}`),
+          ],
+        },
+      ])
+    )
+  )
+
+  expect(statement.transactions.map(({ counterparty }) => counterparty.name)).toEqual([
+    'DELHAIZE GENT',
+    null,
+    'SHELL BELGIUM',
+    null,
+    'DELHAIZE LE LION NV',
+  ])
+})
+
 it('should keep what the bank writes in communication 002 as additional information', () => {
   // 002 = Communication from the bank: 4 lines of 35 characters
   let fromBank = (id: string, lines: string[]) =>
