@@ -329,7 +329,7 @@ function readCsv(name: string, text: string, forced: Preset | undefined): Result
     confidence: 'guess',
     reasons: [
       'no preset matched its header, so guess inferred the columns',
-      ...guess.assumed.map((setting) => `assumed the Belgian ${setting} format`),
+      ...guess.assumed.map((setting) => `assumed the ${setting} format`),
       `options ${JSON.stringify(guess.options)}`,
     ],
     problems: [],

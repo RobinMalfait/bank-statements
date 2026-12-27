@@ -309,6 +309,27 @@ describe('guess', () => {
     })
   })
 
+  it('reads a date column that writes some years with 2 digits', () => {
+    let csv = ['Boekingsdatum;Bedrag', '28/01/2026;-8,40', '05/01/26;-1.120,00'].join('\r\n')
+    let { options } = guess(csv)
+
+    expect(guess(csv)).toMatchObject({ options: { date: { order: 'DMY' } }, assumed: [] })
+    expect(parse(csv, options).transactions.map((row) => row.booking_date)).toEqual([
+      '2026-01-28',
+      '2026-01-05',
+    ])
+  })
+
+  it('assumes the order of a date column where no year has 4 digits', () => {
+    // `26-12-27` can also be the 27th of December 2026, with the year first
+    let csv = ['Datum;Bedrag', '26-12-27;-8,40', '26-12-28;-1,00'].join('\r\n')
+
+    expect(guess(csv)).toMatchObject({
+      options: { date: { order: 'DMY', separator: '-' } },
+      assumed: ['date'],
+    })
+  })
+
   it('finds the header below more lines than the table has', () => {
     let csv = [
       'Boekingsdatum vanaf;01/01/2026',

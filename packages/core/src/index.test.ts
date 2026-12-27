@@ -102,6 +102,9 @@ it.each([
   ['12/25/2026', 'MDY', '/', '2026-12-25'],
   ['2026-02-28', 'YMD', '-', '2026-02-28'],
   ['29/02/2024', 'DMY', '/', '2024-02-29'],
+  ['5/01/26', 'DMY', '/', '2026-01-05'],
+  ['12/25/99', 'MDY', '/', '2099-12-25'],
+  ['29.02.24', 'DMY', '.', '2024-02-29'],
 ] as const)('should parse %j as %j', (value, order, separator, expected) => {
   expect(parseDate(value, { order, separator })).toBe(expected)
 })
@@ -109,7 +112,10 @@ it.each([
 it.each([
   ['29/02/2026', 'DMY', '/'], // not a leap year
   ['12/25/2026', 'DMY', '/'], // there is no 25th month
-  ['3/01/26', 'DMY', '/'], // the year needs 4 digits
+  ['3/01/202', 'DMY', '/'], // the year needs 2 or 4 digits
+  ['3/01/2', 'DMY', '/'],
+  ['26-01-05', 'YMD', '-'], // a year at the start needs 4 digits
+  ['29/02/25', 'DMY', '/'], // 2025 is not a leap year
   ['003/01/2026', 'DMY', '/'],
   ['03-01-2026', 'DMY', '/'],
   ['03/01/2026 10:00', 'DMY', '/'],

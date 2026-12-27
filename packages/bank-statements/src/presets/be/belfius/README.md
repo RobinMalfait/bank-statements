@@ -10,8 +10,6 @@ statements can carry it.
 
 Open:
 
-- Finance OS's samples also have booking dates with a 2-digit year (`05/01/26`), which the parser
-  throws on.
 - Whether `Landcode` is the country of the counterparty's address or of its account. It stays in
   `cells`.
 - `Transactienummer` is empty for card payments, so it can't tell two of those apart.

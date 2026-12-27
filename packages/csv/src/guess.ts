@@ -10,8 +10,8 @@ import { isCurrency, readRows, toText, type Row } from './read.ts'
 export type Guess = {
   options: Options
   // The settings no value in the file settled, such as a date column where every day is 12 or
-  // lower. They're the Belgian defaults, DMY and a decimal comma, which an app should let the user
-  // confirm.
+  // lower, or where no year has 4 digits. Where several fit, they're the Belgian defaults, DMY and a
+  // decimal comma. An app should let the user confirm them.
   assumed: ('date' | 'decimal')[]
 }
 
@@ -413,7 +413,17 @@ export function guess(input: string | Uint8Array): Guess {
   let date = formats[0]
 
   let assumed: Guess['assumed'] = []
-  if (formats.some((format) => format.order !== date.order)) assumed.push('date')
+  // `parseDate` reads a 2-digit year at the end only, so a column without a 4-digit year could have
+  // the year first instead, as in `26-12-27`
+  let dateValues = [bookingDate, one('value_date')].flatMap((index) =>
+    index === undefined ? [] : values[index]
+  )
+  if (
+    formats.some((format) => format.order !== date.order) ||
+    !dateValues.some((value) => hasLongYear(value, date))
+  ) {
+    assumed.push('date')
+  }
   if (!decimal.certain) assumed.push('decimal')
 
   return { options: { delimiter, decimal: decimal.mark, date, columns }, assumed }
@@ -529,6 +539,20 @@ function isAmountIn(value: string, decimal: DecimalMark) {
   let first = value.charCodeAt(0)
   let digit = first === PLUS || first === MINUS ? value.charCodeAt(1) : first
   return isDigit(digit) && reads(() => parseDecimalAmount(value, { decimal }))
+}
+
+// Whether one of the date's 3 parts has 4 digits, which only a year can have
+function hasLongYear(value: string, { separator }: DateFormat) {
+  let length = 0
+  for (let i = 0; i <= value.length; i++) {
+    if (i < value.length && value[i] !== separator) {
+      length++
+      continue
+    }
+    if (length === 4) return true
+    length = 0
+  }
+  return false
 }
 
 // Only digits and the format's 2 separators can be a date, which is checked first for the same
