@@ -18,7 +18,8 @@ as well as `camt.053.001.08` and the versions in between, and camt.052 from vers
 Elements are read by their name, with or without a namespace or a prefix. Amounts are whole numbers
 in thousandths, and a statement whose summary doesn't match its entries throws. That includes the
 totals per bank transaction code, except a forecast and totals for a date, which don't say which
-entries they count.
+entries they count. The summary of a page of a longer statement or message isn't checked, because
+banks differ on whether it counts the page or the whole statement.
 
 A camt.052 report is what a bank sends during the day, or a PSD2 API returns as XML. It has the
 elements of a statement, with `Rpt` for `Stmt` and `Report` for `Statement` in their names, such as
