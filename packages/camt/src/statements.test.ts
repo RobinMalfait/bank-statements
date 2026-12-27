@@ -466,3 +466,43 @@ describe('maps communications', () => {
     expect(communication(issuer, reference)).toEqual(expected)
   })
 })
+
+describe('reads an account without an Id', () => {
+  let creditor = '<CdtrAcct><Id><IBAN>CH93 0076 2011 6238 5295 7</IBAN></Id></CdtrAcct>'
+
+  // From version 08 on, an account can have a proxy instead of an Id, or neither. Banks send that
+  // in version 02 as well.
+  it.each([
+    ['a proxy in version 08', '001.08', '<CdtrAcct><Prxy><Id>+32470123456</Id></Prxy></CdtrAcct>'],
+    ['a proxy in version 02', '001.02', '<CdtrAcct><Prxy><Id>+32470123456</Id></Prxy></CdtrAcct>'],
+    ['nothing', '001.08', '<CdtrAcct/>'],
+  ])('with %s, as a counterparty without an account', (_, version, account) => {
+    let xml = VERSION_08.replace(creditor, account).replace(
+      'camt.053.001.08',
+      `camt.053.${version}`
+    )
+    let [{ transactions }] = toStatements(parse(xml))
+
+    expect(transactions[0].counterparty).toMatchObject({ name: 'Utility', account: null })
+  })
+
+  it('keeps the proxy in the parsed account', () => {
+    let proxy = '<CdtrAcct><Prxy><Tp><Cd>TELE</Cd></Tp><Id>+32470123456</Id></Prxy></CdtrAcct>'
+    let [statement] = statements(VERSION_08.replace(creditor, proxy))
+
+    expect(
+      statement.entries[0].details[0].transactions[0].related_parties?.creditor_account
+    ).toMatchObject({
+      id: null,
+      proxy: { type: { type: 'code', value: 'TELE' }, id: '+32470123456' },
+    })
+  })
+
+  it("throws on a statement's own account without one", () => {
+    let xml = VERSION_08.replace('<Acct><Id><Othr><Id>0123456789</Id></Othr></Id>', '<Acct>')
+
+    expect(() => parse(xml)).toThrow(
+      parseError('Expected Id in Document/BkToCstmrStmt/Stmt[1]/Acct')
+    )
+  })
+})

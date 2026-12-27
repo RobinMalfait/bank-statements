@@ -26,7 +26,9 @@ import type {
 } from './index.ts'
 import { elementError } from './xml.ts'
 
-type CamtAccount = CamtStatement['account']
+// A party's account, which can have no Id
+type CamtAccount = NonNullable<CamtStatement['related_account']>
+type AccountId = CamtStatement['account']['id']
 type CamtBalance = CamtStatement['balances'][number]
 type CamtDate = NonNullable<Entry['booking_date']>
 type BankTransactionCode = Entry['bank_transaction_code']
@@ -61,7 +63,11 @@ export function toStatements(message: Message): Statement<CamtStatement, Source>
     }
 
     return {
-      account: toAccount(statement.account, statement.account.servicer?.bic ?? null),
+      account: toAccount(
+        statement.account.id,
+        statement.account.currency,
+        statement.account.servicer?.bic ?? null
+      ),
       sequence: statement.legal_sequence,
       // Required up to version 07, otherwise the message's. Only its date, as other formats have
       // it, without moving it to another time zone.
@@ -285,13 +291,12 @@ function toBalance(balance: CamtBalance | null): Balance | null {
 
 // The schema only checks the form of an IBAN, so its check digits can still be wrong. Such an
 // account keeps its number as written, without an IBAN.
-function toAccount(account: CamtAccount, bic: string | null): Account {
-  let id = account.id
-  if (id.type === 'other') return { number: id.id, iban: null, bic, currency: account.currency }
+function toAccount(id: AccountId, currency: string | null, bic: string | null): Account {
+  if (id.type === 'other') return { number: id.id, iban: null, bic, currency }
 
   let iban = normalizeIban(id.iban)
-  if (!isValidIban(iban)) return { number: id.iban, iban: null, bic, currency: account.currency }
-  return { number: iban, iban, bic, currency: account.currency }
+  if (!isValidIban(iban)) return { number: id.iban, iban: null, bic, currency }
+  return { number: iban, iban, bic, currency }
 }
 
 function toParty(
@@ -302,7 +307,9 @@ function toParty(
 ): Party {
   return {
     name: party?.name ?? null,
-    account: account && toAccount(account, bic),
+    // An account with only a proxy, such as a phone number, or nothing at all, has no number. Its
+    // proxy stays in `source`.
+    account: account?.id ? toAccount(account.id, account.currency, bic) : null,
     address: toAddress(party?.postal_address ?? null),
     ultimate: ultimate?.name ?? null,
   }

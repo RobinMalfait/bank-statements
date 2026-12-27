@@ -92,6 +92,11 @@ statement.transactions[0].counterparty.name // 'HOTEL RESERVATION'
   Belgian check digits pass is `BE`, as Belgian banks write it without one. Without a creditor reference the `Ustrd`
   lines are the communication.
 - An IBAN whose check digits don't pass keeps its number, with `iban` set to `null`.
+- A counterparty account with only a proxy (`Prxy`), such as a phone number, or with neither an
+  `Id` nor a proxy, is no account: `counterparty.account` is `null`, and the proxy stays in
+  `source`. `parse` reads those in every version, though the schema only allows a proxy instead of
+  an `Id` from version 09 on, in `CashAccount40` ([Message Definition Report 2020–2021](https://www.iso20022.org/sites/default/files/2020-12/ISO20022_MDRPart2_BankToCustomerCashManagement_2020_2021_v1_ForSEGReview.pdf),
+  section 6.1.1.3), and never allows neither. A statement's own account needs its `Id`.
 
 ## Resources
 
