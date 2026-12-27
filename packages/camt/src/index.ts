@@ -12,7 +12,14 @@
 // read. Element names in comments are those of the schemas, such as `Ntry/BkTxCd/Prtry`.
 
 import { isoDate, quote } from '@robinmalfait/bank-statement-core'
-import { localName, read as readXml, toElement, type Element, type Tape } from './xml.ts'
+import {
+  elementError,
+  localName,
+  read as readXml,
+  toElement,
+  type Element,
+  type Tape,
+} from './xml.ts'
 
 export type Message = ReturnType<typeof parse>
 export type GroupHeader = Message['group_header']
@@ -131,12 +138,12 @@ export function parse(xml: string) {
 
 function readMessage(document: Node) {
   let root = localName(tape, document)
-  if (root !== 'Document') throw new Error(`Expected a Document, got ${root}`)
+  if (root !== 'Document') throw elementError(`Expected a Document, got ${root}`, path(document))
 
   let statement = optional(document, 'BkToCstmrStmt', (node) => node)
   let report = optional(document, 'BkToCstmrAcctRpt', (node) => node)
   if ((statement === null) === (report === null)) {
-    throw new Error(`Expected either a BkToCstmrStmt or a BkToCstmrAcctRpt in ${path(document)}`)
+    throw elementError(`Expected either a BkToCstmrStmt or a BkToCstmrAcctRpt`, path(document))
   }
   let type = statement !== null ? ('statement' as const) : ('report' as const)
   let message = (statement ?? report)!
@@ -149,12 +156,12 @@ function readMessage(document: Node) {
     ? namespace.slice(MESSAGE_PREFIX.length)
     : null
   if (version !== null && !version.startsWith(`${expected}.`)) {
-    throw new Error(`Expected a ${expected} message, got ${version}`)
+    throw elementError(`Expected a ${expected} message, got ${version}`, path(document))
   }
 
   let name = statement !== null ? 'Stmt' : 'Rpt'
   let records = all(message, name, (node) => readStatement(node, type))
-  if (records.length === 0) throw new Error(`Expected a ${name} in ${path(message)}`)
+  if (records.length === 0) throw elementError(`Expected a ${name}`, path(message))
 
   let group_header = required(message, 'GrpHdr', readGroupHeader)
   // Version 08 and later
@@ -221,7 +228,7 @@ function readStatement(node: Node, type: 'statement' | 'report') {
 
   // A report may leave its balances out, a statement always has one
   if (!report && statement.balances.length === 0) {
-    throw new Error(`Expected a Bal in ${path(node)}`)
+    throw elementError(`Expected a Bal`, path(node))
   }
   if (statement.summary)
     checkSummary(statement.summary, statement.entries, `${path(node)}/TxsSummry`)
@@ -260,7 +267,7 @@ function readAccountIdentification(node: Node) {
 
   if (iban !== null && other === null) return { type: 'iban' as const, iban }
   if (other !== null && iban === null) return other
-  throw new Error(`Expected either an IBAN or an Othr in ${path(node)}`)
+  throw elementError(`Expected either an IBAN or an Othr`, path(node))
 }
 
 // PartyIdentification32 and later
@@ -290,7 +297,7 @@ function readPartyIdentification(node: Node) {
 
       if (organisation && !person) return organisation
       if (person && !organisation) return person
-      throw new Error(`Expected either an OrgId or a PrvtId in ${path(node)}`)
+      throw elementError(`Expected either an OrgId or a PrvtId`, path(node))
     }),
     country_of_residence: optional(node, 'CtryOfRes', country),
   }
@@ -356,7 +363,7 @@ function readFinancialInstitution(node: Node) {
 function readParty(node: Node): Party {
   let party = optional(node, 'Pty', readPartyIdentification)
   let agent = optional(node, 'Agt', readFinancialInstitution)
-  if (party && agent) throw new Error(`Expected either a Pty or an Agt in ${path(node)}`)
+  if (party && agent) throw elementError(`Expected either a Pty or an Agt`, path(node))
   return agent ?? party ?? readPartyIdentification(node)
 }
 
@@ -456,13 +463,17 @@ function checkTotals(totals: Totals | null, entries: ReadEntry[], path: string) 
   if (totals === null) return
 
   if (totals.count !== null && totals.count !== entries.length) {
-    throw new Error(`Expected ${entries.length} entries, got ${totals.count} in ${path}/NbOfNtries`)
+    throw elementError(
+      `Expected ${entries.length} entries, got ${totals.count}`,
+      `${path}/NbOfNtries`
+    )
   }
   if (totals.sum !== null) {
     let expected = sum(entries, path)
     if (totals.sum !== expected) {
-      throw new Error(
-        `Expected a sum of ${formatAmount(expected)}, got ${formatAmount(totals.sum)} in ${path}/Sum`
+      throw elementError(
+        `Expected a sum of ${formatAmount(expected)}, got ${formatAmount(totals.sum)}`,
+        `${path}/Sum`
       )
     }
   }
@@ -471,8 +482,9 @@ function checkTotals(totals: Totals | null, entries: ReadEntry[], path: string) 
     let expected = sum(credits(entries), path) - sum(debits(entries), path)
     let found = credit_debit === 'DBIT' ? 0 - amount : amount
     if (found !== expected) {
-      throw new Error(
-        `Expected a net amount of ${formatAmount(expected)}, got ${formatAmount(found)} in ${path}`
+      throw elementError(
+        `Expected a net amount of ${formatAmount(expected)}, got ${formatAmount(found)}`,
+        path
       )
     }
   }
@@ -492,7 +504,7 @@ function sum(entries: ReadEntry[], path: string) {
   for (let entry of entries) {
     total += entry.amount.value
     if (!Number.isSafeInteger(total)) {
-      throw new Error(`Expected entries that add up to a smaller amount in ${path}`)
+      throw elementError(`Expected entries that add up to a smaller amount`, path)
     }
   }
   return total
@@ -578,7 +590,7 @@ function readBankTransactionCode(node: Node) {
 
   // Either one of them is present, or both
   if (!code.domain && !code.proprietary)
-    throw new Error(`Expected a Domn or a Prtry in ${path(node)}`)
+    throw elementError(`Expected a Domn or a Prtry`, path(node))
   return code
 }
 
@@ -760,7 +772,7 @@ function readCharges(node: Node) {
       }))
       if (value !== null && proprietary === null) return { type: 'code' as const, value }
       if (proprietary !== null && value === null) return proprietary
-      throw new Error(`Expected either a Cd or a Prtry in ${path(node)}`)
+      throw elementError(`Expected either a Cd or a Prtry`, path(node))
     }),
     rate: optional(node, 'Rate', rate),
     bearer: optional(node, 'Br', (node) => oneOf(node, ['DEBT', 'CRED', 'SHAR', 'SLEV'] as const)),
@@ -778,7 +790,7 @@ function readCharges(node: Node) {
   if (charges.length === 0) return null
 
   if (charges.some((charges) => child(charges, 'Amt') === -1)) {
-    if (charges.length > 1) throw new Error(`Expected one Chrgs in ${path(node)}`)
+    if (charges.length > 1) throw elementError(`Expected one Chrgs`, path(node))
     return {
       total: optional(charges[0], 'TtlChrgsAndTaxAmt', amount),
       records: all(charges[0], 'Rcrd', record),
@@ -804,7 +816,7 @@ function readInterest(node: Node) {
           return { type: 'percentage' as const, value: percentage }
         }
         if (other !== null && percentage === null) return { type: 'other' as const, value: other }
-        throw new Error(`Expected either a Pctg or an Othr in ${path(node)}`)
+        throw elementError(`Expected either a Pctg or an Othr`, path(node))
       })
     ),
     period: optional(node, 'FrToDt', readPeriod),
@@ -815,7 +827,7 @@ function readInterest(node: Node) {
   if (interest.length === 0) return null
 
   if (interest.some((interest) => child(interest, 'Amt') === -1)) {
-    if (interest.length > 1) throw new Error(`Expected one Intrst in ${path(node)}`)
+    if (interest.length > 1) throw elementError(`Expected one Intrst`, path(node))
     return {
       total: optional(interest[0], 'TtlIntrstAndTaxAmt', amount),
       records: all(interest[0], 'Rcrd', record),
@@ -861,7 +873,7 @@ function readAvailability(node: Node) {
       let actual = optional(node, 'ActlDt', date)
       if (days !== null && actual === null) return { type: 'days' as const, days }
       if (actual !== null && days === null) return { type: 'date' as const, date: actual }
-      throw new Error(`Expected either a NbOfDays or an ActlDt in ${path(node)}`)
+      throw elementError(`Expected either a NbOfDays or an ActlDt`, path(node))
     }),
     amount: required(node, 'Amt', amount),
     credit_debit: required(node, 'CdtDbtInd', creditDebit),
@@ -942,7 +954,7 @@ function readCardTransaction(node: Node) {
       }))
       if (aggregated && !individual) return aggregated
       if (individual && !aggregated) return individual
-      throw new Error(`Expected either an Aggtd or an Indv in ${path(node)}`)
+      throw elementError(`Expected either an Aggtd or an Indv`, path(node))
     }),
     // Version 04 and later
     prepaid_account: optional(node, 'PrePdAcct', readAccount),
@@ -1008,7 +1020,7 @@ function readCardAggregated(node: Node) {
       }))
       if (dates && !times) return dates
       if (times && !dates) return times
-      throw new Error(`Expected either a Dt or a DtTm in ${path(node)}`)
+      throw elementError(`Expected either a Dt or a DtTm`, path(node))
     }),
   }
 }
@@ -1044,7 +1056,7 @@ function child(node: Node, name: string): Node {
   let found = -1
   for (let child = tape.firstChild[node]; child !== -1; child = tape.nextSibling[child]) {
     if (localName(tape, child) !== name) continue
-    if (found !== -1) throw new Error(`Expected one ${name} in ${path(node)}`)
+    if (found !== -1) throw elementError(`Expected one ${name}`, path(node))
     found = child
   }
   if (found !== -1) {
@@ -1061,7 +1073,7 @@ function optional<T>(node: Node, name: string, read: (node: Node) => T): T | nul
 
 function required<T>(node: Node, name: string, read: (node: Node) => T): T {
   let found = child(node, name)
-  if (found === -1) throw new Error(`Expected ${name} in ${path(node)}`)
+  if (found === -1) throw elementError(`Expected ${name}`, path(node))
   return read(found)
 }
 
@@ -1140,10 +1152,9 @@ function numberChildren(element: Node) {
 // Max35Text, Max140Text, … have a minimum length of 1
 function text(node: Node) {
   let first = tape.firstChild[node]
-  if (first !== -1)
-    throw new Error(`Expected text, got <${localName(tape, first)}> in ${path(node)}`)
+  if (first !== -1) throw elementError(`Expected text, got <${localName(tape, first)}>`, path(node))
   let value = tape.textAtEnd[node]
-  if (value.trim() === '') throw new Error(`Expected text in ${path(node)}`)
+  if (value.trim() === '') throw elementError(`Expected text`, path(node))
   return value
 }
 
@@ -1156,7 +1167,7 @@ function value(node: Node) {
 function oneOf<const T extends string>(node: Node, values: readonly T[]): T {
   let found = value(node)
   if (!values.includes(found as T)) {
-    throw new Error(`Expected one of ${values.join(', ')}, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected one of ${values.join(', ')}, got ${quote(found)}`, path(node))
   }
   return found as T
 }
@@ -1171,14 +1182,14 @@ function code(node: Node): Code {
   let proprietary = optional(node, 'Prtry', text)
   if (value !== null && proprietary === null) return { type: 'code', value }
   if (proprietary !== null && value === null) return { type: 'proprietary', value: proprietary }
-  throw new Error(`Expected either a Cd or a Prtry in ${path(node)}`)
+  throw elementError(`Expected either a Cd or a Prtry`, path(node))
 }
 
 // Max5NumericText, Max15NumericText and Number, which has no fraction digits
 function digits(node: Node) {
   let found = value(node)
   if (!isDigits(found, 0, found.length)) {
-    throw new Error(`Expected a number, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a number, got ${quote(found)}`, path(node))
   }
   return found
 }
@@ -1188,7 +1199,7 @@ function signedDigits(node: Node) {
   let found = value(node)
   let start = found.charCodeAt(0) === PLUS ? 1 : 0
   if (!isDigits(found, start, found.length) || found.length - start > 15) {
-    throw new Error(`Expected a number of days, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a number of days, got ${quote(found)}`, path(node))
   }
   return Number(found.slice(start))
 }
@@ -1203,7 +1214,7 @@ function yearMonth(node: Node) {
     !isNumber(found, 5, 2, 12) ||
     found.slice(5) === '00'
   ) {
-    throw new Error(`Expected a year and month, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a year and month, got ${quote(found)}`, path(node))
   }
   return found
 }
@@ -1213,14 +1224,14 @@ function boolean(node: Node) {
   let found = value(node)
   if (found === 'true' || found === '1') return true
   if (found === 'false' || found === '0') return false
-  throw new Error(`Expected true or false, got ${quote(found)} in ${path(node)}`)
+  throw elementError(`Expected true or false, got ${quote(found)}`, path(node))
 }
 
 // CountryCode: [A-Z]{2,2}
 function country(node: Node) {
   let found = value(node)
   if (!isUppercase(found, 2)) {
-    throw new Error(`Expected a country code, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a country code, got ${quote(found)}`, path(node))
   }
   return found
 }
@@ -1229,7 +1240,7 @@ function country(node: Node) {
 function currency(node: Node) {
   let found = value(node)
   if (!isUppercase(found, 3)) {
-    throw new Error(`Expected a currency code, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a currency code, got ${quote(found)}`, path(node))
   }
   return found
 }
@@ -1240,9 +1251,9 @@ function currency(node: Node) {
 function amount(node: Node): Amount {
   let value = decimalAmount(node)
   let code = tape.attributes.get(node)?.Ccy
-  if (code === undefined) throw new Error(`Expected a Ccy attribute in ${path(node)}`)
+  if (code === undefined) throw elementError(`Expected a Ccy attribute`, path(node))
   if (!isUppercase(code, 3)) {
-    throw new Error(`Expected a currency code, got ${quote(code)} in ${path(node)}`)
+    throw elementError(`Expected a currency code, got ${quote(code)}`, path(node))
   }
   return { value, currency: code }
 }
@@ -1252,7 +1263,7 @@ function amount(node: Node): Amount {
 function decimalAmount(node: Node) {
   let found = value(node)
   if (found.charCodeAt(0) === DASH) {
-    throw new Error(`Expected an amount, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected an amount, got ${quote(found)}`, path(node))
   }
   return signedDecimalAmount(node)
 }
@@ -1262,7 +1273,7 @@ function signedDecimalAmount(node: Node) {
   let found = value(node)
   let parsed = decimal(found)
   if (parsed === null) {
-    throw new Error(`Expected an amount, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected an amount, got ${quote(found)}`, path(node))
   }
 
   let thousandths = 0
@@ -1275,14 +1286,15 @@ function signedDecimalAmount(node: Node) {
   }
   for (let i = parsed.point + 4; i < found.length; i++) {
     if (found.charCodeAt(i) !== ZERO) {
-      throw new Error(
-        `Expected an amount with at most 3 decimals, got ${quote(found)} in ${path(node)}`
+      throw elementError(
+        `Expected an amount with at most 3 decimals, got ${quote(found)}`,
+        path(node)
       )
     }
   }
 
   if (!Number.isSafeInteger(thousandths)) {
-    throw new Error(`Expected a smaller amount, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a smaller amount, got ${quote(found)}`, path(node))
   }
   // Not `-thousandths`, which is `-0` for an amount of zero
   return parsed.negative ? 0 - thousandths : thousandths
@@ -1292,7 +1304,7 @@ function signedDecimalAmount(node: Node) {
 function rate(node: Node) {
   let found = value(node)
   if (decimal(found) === null)
-    throw new Error(`Expected a rate, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a rate, got ${quote(found)}`, path(node))
   return Number(found)
 }
 
@@ -1301,7 +1313,7 @@ function rate(node: Node) {
 function date(node: Node) {
   let found = value(node)
   if (!isDate(found) || !isTimeZone(found, 10)) {
-    throw new Error(`Expected a date, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a date, got ${quote(found)}`, path(node))
   }
   return found.slice(0, 10)
 }
@@ -1329,7 +1341,7 @@ function dateTime(node: Node) {
     end === 20 ||
     !isTimeZone(found, end)
   ) {
-    throw new Error(`Expected a date and time, got ${quote(found)} in ${path(node)}`)
+    throw elementError(`Expected a date and time, got ${quote(found)}`, path(node))
   }
   return found
 }
@@ -1443,7 +1455,7 @@ function dateOrDateTime(node: Node) {
   let time = optional(node, 'DtTm', dateTime)
   if (day !== null && time === null) return { type: 'date' as const, date: day }
   if (time !== null && day === null) return { type: 'date_time' as const, date_time: time }
-  throw new Error(`Expected either a Dt or a DtTm in ${path(node)}`)
+  throw elementError(`Expected either a Dt or a DtTm`, path(node))
 }
 
 function formatAmount(thousandths: number) {
@@ -1453,3 +1465,5 @@ function formatAmount(thousandths: number) {
 }
 
 export { toStatements } from './statements.ts'
+// So an app can tell a broken file from a bug with `instanceof`, without depending on core itself
+export { ParseError, type Location } from '@robinmalfait/bank-statement-core'

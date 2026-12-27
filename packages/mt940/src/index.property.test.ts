@@ -1,6 +1,7 @@
 import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
-import { isValidIban } from '@robinmalfait/bank-statement-core'
+import { isValidIban, ParseError } from '@robinmalfait/bank-statement-core'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import { parse, sniff, toStatements } from '.'
 
 // The generators write each field from its format in the specification, e.g. `1!a6!n3!a15d` for a
@@ -524,14 +525,16 @@ it('should parse multiple messages the same way as parsing each message separate
   )
 })
 
-// Our own errors end with the position of what couldn't be read
+// Our own errors end with the position of what couldn't be read, and say it as their location
 function expectParsedOrPositionedError(contents: string) {
   try {
     parse(contents)
   } catch (error) {
-    expect(error).toBeInstanceOf(Error)
-    expect(error!.constructor).toBe(Error)
-    expect((error as Error).message).toMatch(/(on line \d+|at the end of the file)$/)
+    expect(error).toBeInstanceOf(ParseError)
+    let { message, location } = error as ParseError
+    expect(message).toMatch(/(on line \d+|at the end of the file)$/)
+    expect(error).toEqual(parseError(message))
+    expect(location === null).toBe(message.endsWith('at the end of the file'))
   }
 }
 

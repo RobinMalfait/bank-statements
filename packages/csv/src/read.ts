@@ -1,4 +1,4 @@
-import { quote } from '@robinmalfait/bank-statement-core'
+import { ParseError, quote } from '@robinmalfait/bank-statement-core'
 import type { Delimiter } from './index.ts'
 
 export function toText(input: string | Uint8Array) {
@@ -17,7 +17,7 @@ declare class TextDecoder {
 // otherwise, which older Belgian exports such as Belfius's use.
 export function decode(bytes: Uint8Array): string {
   if ((bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes[0] === 0xff && bytes[1] === 0xfe)) {
-    throw new Error('Expected UTF-8 or Windows-1252, got a UTF-16 byte order mark')
+    throw new ParseError('Expected UTF-8 or Windows-1252, got a UTF-16 byte order mark', null)
   }
 
   let utf8 = new TextDecoder('utf-8', { fatal: true })
@@ -26,7 +26,8 @@ export function decode(bytes: Uint8Array): string {
     // Removes the byte order mark itself
     return utf8.decode(bytes)
   } catch (error) {
-    if (bom) throw new Error('Expected UTF-8 after a UTF-8 byte order mark', { cause: error })
+    if (bom)
+      throw new ParseError('Expected UTF-8 after a UTF-8 byte order mark', null, { cause: error })
   }
 
   return new TextDecoder('windows-1252', { fatal: false }).decode(bytes)
@@ -89,7 +90,10 @@ export class RowReader {
         let from = ++i
         while (true) {
           if (i >= text.length) {
-            throw new Error(`Expected a closing quote for the field that starts on line ${opened}`)
+            throw new ParseError(
+              `Expected a closing quote for the field that starts on line ${opened}`,
+              { type: 'line', line: opened }
+            )
           }
           let code = text.charCodeAt(i)
           if (code === QUOTE) {
@@ -109,8 +113,9 @@ export class RowReader {
         if (i < text.length) {
           let code = text.charCodeAt(i)
           if (code !== separator && code !== CR && code !== LF) {
-            throw new Error(
-              `Expected a delimiter or the end of the line after a quoted field, got "${text[i]}" on line ${line}`
+            throw new ParseError(
+              `Expected a delimiter or the end of the line after a quoted field, got "${text[i]}" on line ${line}`,
+              { type: 'line', line }
             )
           }
         }
@@ -120,7 +125,10 @@ export class RowReader {
           let code = text.charCodeAt(i)
           if (code === separator || code === CR || code === LF) break
           if (code === QUOTE) {
-            throw new Error(`Expected no quotes in a field without quotes on line ${line}`)
+            throw new ParseError(`Expected no quotes in a field without quotes on line ${line}`, {
+              type: 'line',
+              line,
+            })
           }
           i++
         }
@@ -135,11 +143,15 @@ export class RowReader {
       let cr = text.charCodeAt(i) === CR && text.charCodeAt(i + 1) !== LF
       crOnly ??= cr
       if (cr && !crOnly) {
-        throw new Error(`Expected a line feed after a carriage return on line ${line}`)
+        throw new ParseError(`Expected a line feed after a carriage return on line ${line}`, {
+          type: 'line',
+          line,
+        })
       }
       if (!cr && crOnly) {
-        throw new Error(
-          `Expected a carriage return without a line feed to end line ${line}, like the lines before it`
+        throw new ParseError(
+          `Expected a carriage return without a line feed to end line ${line}, like the lines before it`,
+          { type: 'line', line }
         )
       }
       i += text.charCodeAt(i) === CR && !cr ? 2 : 1
@@ -168,7 +180,7 @@ export function isCurrency(value: string) {
 
 export function parseCurrency(value: string) {
   if (!isCurrency(value)) {
-    throw new Error(`Expected an ISO 4217 currency code, got ${quote(value)}`)
+    throw new ParseError(`Expected an ISO 4217 currency code, got ${quote(value)}`, null)
   }
   return value
 }

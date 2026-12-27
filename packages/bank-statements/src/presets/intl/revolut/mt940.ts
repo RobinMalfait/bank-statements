@@ -1,4 +1,4 @@
-import { isValidIban, normalizeIban, quote } from '@robinmalfait/bank-statement-core'
+import { isValidIban, normalizeIban, ParseError, quote } from '@robinmalfait/bank-statement-core'
 import { parse as parseMT940, toStatements as toMT940Statements } from '@robinmalfait/mt940-parser'
 import { isDigit, update, onlyStatements } from '../../read.ts'
 
@@ -58,7 +58,7 @@ function parseSubfields(information: string | null, where: string) {
   if (information === null) return []
 
   let fail = () =>
-    new Error(`Expected subfields such as ^20…, got ${quote(information)} in ${where}`)
+    new ParseError(`Expected subfields such as ^20…, got ${quote(information)} in ${where}`, null)
 
   // Each subfield starts on a new line. Whether a value that continues on the next line needs its
   // line break isn't known yet, so it keeps it.

@@ -3,13 +3,13 @@
 // parts of a batch, its transaction details.
 
 import {
-  isValidCreditorReference,
-  isValidIban,
-  normalizeIban,
   type Account,
   type Address,
   type Balance,
   type Communication,
+  isValidCreditorReference,
+  isValidIban,
+  normalizeIban,
   type Party,
   type Statement,
   type Transaction,
@@ -24,6 +24,7 @@ import type {
   Statement as CamtStatement,
   TransactionDetails,
 } from './index.ts'
+import { elementError } from './xml.ts'
 
 type CamtAccount = CamtStatement['account']
 type CamtBalance = CamtStatement['balances'][number]
@@ -97,12 +98,13 @@ function checkBalances(
   for (let transaction of transactions) {
     total += transaction.amount
     if (!Number.isSafeInteger(total)) {
-      throw new Error(`Expected entries that add up to a smaller amount in ${path}`)
+      throw elementError(`Expected entries that add up to a smaller amount`, path)
     }
   }
   if (total !== closing.amount) {
-    throw new Error(
-      `Expected a closing balance of ${formatAmount(total)}, got ${formatAmount(closing.amount)} in ${path}`
+    throw elementError(
+      `Expected a closing balance of ${formatAmount(total)}, got ${formatAmount(closing.amount)}`,
+      path
     )
   }
 }

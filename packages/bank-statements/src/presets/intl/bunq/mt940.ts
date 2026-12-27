@@ -2,6 +2,7 @@ import {
   isValidIban,
   normalizeIban,
   parseDecimalAmount,
+  ParseError,
   quote,
   type Account,
 } from '@robinmalfait/bank-statement-core'
@@ -56,7 +57,10 @@ export function parse(contents: string) {
     let number = identification.slice(0, space)
     let currency = identification.slice(space + 1)
     if (space === -1 || !isValidIban(number) || !isCurrency(currency)) {
-      throw new Error(`Expected an IBAN and a currency, got ${quote(identification)} in ${where}`)
+      throw new ParseError(
+        `Expected an IBAN and a currency, got ${quote(identification)} in ${where}`,
+        null
+      )
     }
 
     return update(statement, {
@@ -124,7 +128,8 @@ function toAccount(number: string): Account {
 // /NAME/Shopify* 123456789/REMI/Shopify* 123456789 Dublin, IE
 // 17.98 USD, 1 USD = 0.98109 EUR
 function parseInformation(information: string | null, where: string) {
-  let fail = () => new Error(`Expected /NAME/…/REMI/…, got ${quote(information ?? '')} in ${where}`)
+  let fail = () =>
+    new ParseError(`Expected /NAME/…/REMI/…, got ${quote(information ?? '')} in ${where}`, null)
 
   let value = information ?? ''
   let account: string | null = null
@@ -183,7 +188,8 @@ function parseOriginalAmount(line: string, where: string) {
   try {
     thousandths = parseDecimalAmount(amount, { decimal: '.' })
   } catch (error) {
-    throw new Error(`${(error as Error).message} in ${where}`, { cause: error })
+    if (!(error instanceof ParseError)) throw error
+    throw new ParseError(`${error.message} in ${where}`, null, { cause: error })
   }
 
   return {

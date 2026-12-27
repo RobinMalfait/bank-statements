@@ -1,4 +1,4 @@
-import { growth } from '@robinmalfait/bank-statement-core/testing'
+import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
 import { describe, expect, it } from 'vitest'
 import { parseWithSaxes } from './reference-parser.ts'
 import w3c from './samples/w3c.json' with { type: 'json' }
@@ -146,7 +146,7 @@ describe('throws with the line and the column', () => {
       'Expected the XML declaration at the start of the file, got "<?xml version=\\"1.0\\"?" on line 1, column 4',
     ],
   ])('%j', (input, message) => {
-    expect(() => parse(input)).toThrowError(new Error(message))
+    expect(() => parse(input)).toThrowError(parseError(message))
   })
 })
 

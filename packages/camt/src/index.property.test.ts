@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { validateXML } from 'xmllint-wasm'
+import { ParseError } from '@robinmalfait/bank-statement-core'
 import { parse, sniff, toStatements } from './index.ts'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 
 // Writes the elements of camt.053 in the order of the sequences in the ISO 20022 schemas, with
 // their own escaping, so neither depends on the parser or the XML reader.
@@ -718,10 +720,11 @@ it('either reads a broken file or throws an error with its position', async () =
         try {
           parse(broken)
         } catch (error) {
-          expect(error).toBeInstanceOf(Error)
+          expect(error).toBeInstanceOf(ParseError)
           expect((error as Error).message).toMatch(
             /( on line \d+, column \d+| in Document(\/[A-Za-z0-9[\]]+)*|, got .*)$/
           )
+          expect(error).toEqual(parseError((error as Error).message))
         }
       }
     )
@@ -937,8 +940,8 @@ it('throws when the namespace names another message', async () => {
 
       let xml = input.xml.replace(`xsd:${expected}.`, `xsd:${other}.`)
       expect(() => parse(xml)).toThrowError(
-        new Error(
-          `Expected a ${expected} message, got ${input.value.version.replace(expected, other)}`
+        parseError(
+          `Expected a ${expected} message, got ${input.value.version.replace(expected, other)} in Document`
         )
       )
     })
@@ -1081,7 +1084,7 @@ it('reads a date only when it exists, from the year 1000 on', async () => {
           expect(records(xml)[0].balances[0].date).toEqual({ type: 'date', date })
         } else {
           expect(() => parse(xml)).toThrowError(
-            new Error(
+            parseError(
               `Expected a date, got "${date}" in Document/BkToCstmrStmt/Stmt[1]/Bal[1]/Dt/Dt`
             )
           )
@@ -1106,7 +1109,7 @@ it('reads a time zone up to 14 hours', async () => {
           expect(parse(xml).group_header.created_at).toBe(dateTime)
         } else {
           expect(() => parse(xml)).toThrowError(
-            new Error(
+            parseError(
               `Expected a date and time, got "${dateTime}" in Document/BkToCstmrStmt/GrpHdr/CreDtTm`
             )
           )
@@ -1128,7 +1131,7 @@ it('reads only BOOK, PDNG and INFO as the status of an entry up to version 07', 
         expect(records(xml)[0].entries[0].status).toEqual({ type: 'code', value: status })
       } else {
         expect(() => parse(xml)).toThrowError(
-          new Error(
+          parseError(
             `Expected one of BOOK, PDNG, INFO, got "${status}" in Document/BkToCstmrStmt/Stmt[1]/Ntry[1]/Sts`
           )
         )
@@ -1243,7 +1246,7 @@ it('throws when the entries add up past the safe integers', async () => {
         let max = BigInt(Number.MAX_SAFE_INTEGER)
         if (total(credits) > max || total(debits) > max) {
           expect(() => parse(xml)).toThrowError(
-            new Error(
+            parseError(
               'Expected entries that add up to a smaller amount in Document/BkToCstmrStmt/Stmt[1]/TxsSummry/TtlNtries'
             )
           )
@@ -1270,7 +1273,7 @@ it('quotes at most 40 characters of a value it can’t read', async () => {
       // 40 code units, as `String.prototype.slice` counts them
       let quoted = JSON.stringify(`${text.slice(0, 40)}…`)
       expect(() => parse(xml)).toThrowError(
-        new Error(`Expected an amount, got ${quoted} in Document/BkToCstmrStmt/Stmt[1]/Bal[1]/Amt`)
+        parseError(`Expected an amount, got ${quoted} in Document/BkToCstmrStmt/Stmt[1]/Bal[1]/Amt`)
       )
     })
   )

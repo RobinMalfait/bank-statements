@@ -1,6 +1,8 @@
 // Small readers that the presets share. They read single values character by character, instead of
 // with regular expressions.
 
+import { ParseError } from '@robinmalfait/bank-statement-core'
+
 export function consistsOf(value: string, accepts: (code: number) => boolean) {
   for (let i = 0; i < value.length; i++) {
     if (!accepts(value.charCodeAt(i))) return false
@@ -54,7 +56,10 @@ export function update<T extends object, U extends object>(target: T, values: U)
 export function onlyStatements<M extends { type: 'statement' | 'report' }>(messages: M[]) {
   return messages.map((message, i) => {
     if (message.type !== 'statement') {
-      throw new Error(`Expected an MT 940 statement, got an MT 942 report in statement ${i + 1}`)
+      throw new ParseError(
+        `Expected an MT 940 statement, got an MT 942 report in statement ${i + 1}`,
+        null
+      )
     }
     return message as Extract<M, { type: 'statement' }>
   })

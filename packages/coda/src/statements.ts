@@ -6,6 +6,7 @@ import {
   type Address,
   type Balance,
   type Communication,
+  ParseError,
   type Statement as SharedStatement,
   type Transaction,
 } from '@robinmalfait/bank-statement-core'
@@ -20,7 +21,7 @@ export function toStatements(statements: Statement[]): SharedStatement<Statement
     let { header, account, balance } = statement
     let currency = account.currency
     if (currency === '') {
-      throw new Error(`Expected the currency of account ${account.number}, got a blank`)
+      throw new ParseError(`Expected the currency of account ${account.number}, got a blank`, null)
     }
 
     // A separate application (see 7.2.1) has two balances of zero, which aren't the balance of the

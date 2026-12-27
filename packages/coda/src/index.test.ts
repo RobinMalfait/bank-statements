@@ -1,5 +1,6 @@
 import * as path from 'path'
 import { it, expect, vi } from 'vitest'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import { parse, stringify, type Movement, type Statement } from '.'
 
 import { readFile } from 'fs/promises'
@@ -449,9 +450,13 @@ it('should throw a helpful error when the file is corrupt', () => {
   let information = `3100020001${' '.repeat(21)}001120000${' '.repeat(85)}0 0`
   let error = (...lines: string[]) => expect(() => parse(lines.join('\n')))
 
-  error(oldBalance, newBalance, trailer).toThrow('Expected a header record on line 1')
-  error(header, newBalance, trailer).toThrow('Missing old balance in statement on line 1')
-  error(header, oldBalance, newBalance).toThrow('Missing trailer record in statement on line 1')
+  error(oldBalance, newBalance, trailer).toThrow(parseError('Expected a header record on line 1'))
+  error(header, newBalance, trailer).toThrow(
+    parseError('Missing old balance in statement on line 1')
+  )
+  error(header, oldBalance, newBalance).toThrow(
+    parseError('Missing trailer record in statement on line 1')
+  )
   error(header, `19${oldBalance.slice(2)}`, trailer).toThrow('Unknown account structure: 9')
   error(header, oldBalance, part2, trailer).toThrow(/^Unexpected record "22" on line 3$/)
   error(header, oldBalance, trailer, newBalance).toThrow('after the trailer record on line 4')
@@ -470,9 +475,13 @@ it('should throw when the next code does not match the parts that follow', () =>
   error(movement('1'), part('22', '0')).not.toThrow()
   error(movement('1'), part('23', '0')).not.toThrow()
   error(movement('1'), part('22', '1'), part('23', '0')).not.toThrow()
-  error(movement('0'), part('22', '0')).toThrow('Expected the next code to be 1, got "0" on line 3')
-  error(movement('1')).toThrow('Expected the next code to be 0, got "1" on line 3')
-  error(movement('1'), part('22', '1')).toThrow('Expected the next code to be 0, got "1" on line 4')
+  error(movement('0'), part('22', '0')).toThrow(
+    parseError('Expected the next code to be 1, got "0" on line 3')
+  )
+  error(movement('1')).toThrow(parseError('Expected the next code to be 0, got "1" on line 3'))
+  error(movement('1'), part('22', '1')).toThrow(
+    parseError('Expected the next code to be 0, got "1" on line 4')
+  )
   error(movement('1'), part('22', '0'), part('23', '0')).toThrow(
     'Expected the next code to be 1, got "0" on line 4'
   )
@@ -498,8 +507,12 @@ it('should throw when a value is invalid', () => {
     )
 
   // Amounts
-  error(2, 44, '00000000000X000').toThrow('Expected a number, got "00000000000X000" on line 2')
-  error(3, 33, '           1000').toThrow('Expected a number, got "           1000" on line 3')
+  error(2, 44, '00000000000X000').toThrow(
+    parseError('Expected a number, got "00000000000X000" on line 2')
+  )
+  error(3, 33, '           1000').toThrow(
+    parseError('Expected a number, got "           1000" on line 3')
+  )
   error(3, 33, ' '.repeat(15)).toThrow('Expected a number')
   error(5, 23, '-00000000000100').toThrow('Expected a number, got "-00000000000100" on line 5')
 
@@ -1358,6 +1371,8 @@ it('should calculate the trailer when stringifying', () => {
 
   result.movements[0].amount = -10_000
   expect(() => stringify([result])).toThrow('Expected the new balance to be')
+  // A statement that doesn't add up is the caller's mistake here, not a broken file
+  expect(() => stringify([result])).toThrow(expect.not.objectContaining({ name: 'ParseError' }))
 
   result.balance.new!.balance = result.balance.old.balance - 10_000 + 500
 

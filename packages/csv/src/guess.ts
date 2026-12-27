@@ -1,6 +1,7 @@
 import {
   parseDate,
   parseDecimalAmount,
+  ParseError,
   quote,
   type DateFormat,
 } from '@robinmalfait/bank-statement-core'
@@ -364,13 +365,15 @@ export function guess(input: string | Uint8Array): Guess {
   // Without quoting the header, because it's a guess, and could be a row of someone's payments
   let bookingDate = one('booking_date')
   if (bookingDate === undefined) {
-    throw new Error(
-      `Expected a column with dates in the header on line ${header.line}, which has ${header.cells.length} columns`
+    throw new ParseError(
+      `Expected a column with dates in the header on line ${header.line}, which has ${header.cells.length} columns`,
+      { type: 'line', line: header.line }
     )
   }
   if (amount === null) {
-    throw new Error(
-      `Expected a column with amounts in the header on line ${header.line}, which has ${header.cells.length} columns`
+    throw new ParseError(
+      `Expected a column with amounts in the header on line ${header.line}, which has ${header.cells.length} columns`,
+      { type: 'line', line: header.line }
     )
   }
 
@@ -406,8 +409,9 @@ export function guess(input: string | Uint8Array): Guess {
     )
   )
   if (formats.length === 0) {
-    throw new Error(
-      `Expected the columns ${quote(columns.booking_date)} and ${quote(columns.value_date!)} to have dates in the same format`
+    throw new ParseError(
+      `Expected the columns ${quote(columns.booking_date)} and ${quote(columns.value_date!)} to have dates in the same format`,
+      null
     )
   }
   let date = formats[0]
@@ -456,7 +460,7 @@ function guessLayout(text: string) {
       }
     }
   }
-  if (best === null) throw new Error('Expected a CSV file with at least two columns')
+  if (best === null) throw new ParseError('Expected a CSV file with at least two columns', null)
 
   let { delimiter, rows, width } = best
   let at = rows.findIndex((row) => row.cells.length === width)
@@ -464,7 +468,11 @@ function guessLayout(text: string) {
   let isData = header.cells.some((cell) =>
     DATE_FORMATS.some((format) => isDateIn(cell.trim(), format))
   )
-  if (isData) throw new Error(`Expected a header with column names on line ${header.line}`)
+  if (isData)
+    throw new ParseError(`Expected a header with column names on line ${header.line}`, {
+      type: 'line',
+      line: header.line,
+    })
 
   let body = rows
     .slice(at + 1)

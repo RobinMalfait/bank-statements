@@ -1,5 +1,7 @@
 import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
+import { ParseError } from '@robinmalfait/bank-statement-core'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import { decode, guess, parse, toStatements, type Columns, type DateFormat, type Options } from '.'
 
 // Writes a file the way RFC 4180 describes it, independent of the reader: a field that holds the
@@ -399,9 +401,9 @@ function expectOwnError(read: () => unknown) {
   try {
     read()
   } catch (error) {
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).constructor).toBe(Error)
-    expect((error as Error).message).toMatch(/^Expected /)
+    expect(error).toBeInstanceOf(ParseError)
+    expect((error as ParseError).message).toMatch(/^Expected /)
+    expect(error).toEqual(parseError((error as ParseError).message))
   }
 }
 

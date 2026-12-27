@@ -95,12 +95,24 @@ because CODA only has the date. CAMT's time and offset stay in `source`.
 
 ## Errors
 
-A parser throws an `Error` that says what it expected, what it found, and where: the line of a text
-format or the element of an XML one, such as `Expected a number, got "00000000000X000" on line 3`.
-The error quotes only the zone it couldn't read, with core's `quote`, which cuts it to 40
-characters: a whole record or `:86:` field is someone's payments, and the line already says where it
-is. A file that doesn't add up, like totals that don't match its movements, throws too. A parser never
-returns incomplete or wrong data instead.
+A parser throws core's `ParseError` that says what it expected, what it found, and where: the line
+of a text format or the element of an XML one, such as
+`Expected a number, got "00000000000X000" on line 3`. Its `location` says the same as data,
+`{ type: 'line', line: 3 }` or `{ type: 'element', path: 'Document/BkToCstmrStmt/Stmt[1]' }`, so an
+app can point at it without reading the English message, or `null` when nothing in the file points
+at the problem. The error quotes only the zone it couldn't read, with core's `quote`, which cuts it
+to 40 characters: a whole record or `:86:` field is someone's payments, and the line already says
+where it is. A file that doesn't add up, like totals that don't match its movements, throws too. A
+parser never returns incomplete or wrong data instead.
+
+Every parser package exports `ParseError` too, so an app can tell the two apart with `instanceof`
+without depending on core. Code that adds where an error happened to it, such as its line, only
+wraps a `ParseError`, and lets any other error through.
+
+Any other error is a bug in the parser, or a mistake by the caller, such as an empty `account` option,
+which throws a plain `Error`. The property tests that feed parsers random input require a
+`ParseError` whose location is the one its message names, with `parseError` from core's
+`./testing`.
 
 ## Tests and benchmarks
 

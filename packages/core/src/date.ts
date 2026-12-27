@@ -1,3 +1,4 @@
+import { ParseError } from './error.ts'
 import { isDigit, ZERO } from './chars.ts'
 import { quote } from './quote.ts'
 
@@ -69,7 +70,10 @@ export function parseDate(value: string, { order, separator }: DateFormat) {
     } else if (char === separatorChar && field < 2) {
       field++
     } else {
-      throw new Error(`Expected a date like ${example(order, separator)}, got ${quote(value)}`)
+      throw new ParseError(
+        `Expected a date like ${example(order, separator)}, got ${quote(value)}`,
+        null
+      )
     }
   }
 
@@ -87,7 +91,10 @@ export function parseDate(value: string, { order, separator }: DateFormat) {
     (lengths[year] !== 4 && !shortYear) ||
     !exists(fields[year], fields[month], fields[day])
   ) {
-    throw new Error(`Expected a date like ${example(order, separator)}, got ${quote(value)}`)
+    throw new ParseError(
+      `Expected a date like ${example(order, separator)}, got ${quote(value)}`,
+      null
+    )
   }
 
   return format(fields[year], fields[month], fields[day])

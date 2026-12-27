@@ -1,9 +1,16 @@
-import { parseDate, parseDecimalAmount, type DateFormat } from '@robinmalfait/bank-statement-core'
+import {
+  parseDate,
+  parseDecimalAmount,
+  type DateFormat,
+  ParseError,
+} from '@robinmalfait/bank-statement-core'
 import { parseCurrency, RowReader, toText, type Row } from './read.ts'
 
 export { guess } from './guess.ts'
 export { decode } from './read.ts'
 export { toStatements, type StatementOptions } from './statements.ts'
+// So an app can tell a broken file from a bug with `instanceof`, without depending on core itself
+export { ParseError, type Location } from '@robinmalfait/bank-statement-core'
 
 export type Delimiter = ';' | ',' | '\t' | '|'
 export type DecimalMark = ',' | '.'
@@ -92,8 +99,9 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     preamble.push(cells)
   }
   if (headerRow === null) {
-    throw new Error(
-      `Expected a header with the columns ${names.map((name) => `"${name}"`).join(', ')}`
+    throw new ParseError(
+      `Expected a header with the columns ${names.map((name) => `"${name}"`).join(', ')}`,
+      null
     )
   }
   let header = headerRow.cells.map((cell) => cell.trim())
@@ -132,7 +140,10 @@ function indexColumns(columns: Columns, header: string[], headerLine: number) {
   function indexOf(name: string) {
     let index = header.indexOf(name)
     if (header.indexOf(name, index + 1) !== -1) {
-      throw new Error(`Expected one column "${name}", got several on line ${headerLine}`)
+      throw new ParseError(`Expected one column "${name}", got several on line ${headerLine}`, {
+        type: 'line',
+        line: headerLine,
+      })
     }
     return index
   }
@@ -175,7 +186,10 @@ function readTransaction(
   if (cells.every((cell) => cell.trim() === '')) return null
 
   if (cells.length !== header.length) {
-    throw new Error(`Expected ${header.length} fields, got ${cells.length} on line ${line}`)
+    throw new ParseError(`Expected ${header.length} fields, got ${cells.length} on line ${line}`, {
+      type: 'line',
+      line,
+    })
   }
 
   function read<T>(column: Column | null, parse: (value: string) => T): T | null {
@@ -185,16 +199,24 @@ function readTransaction(
     try {
       return parse(value)
     } catch (error) {
-      throw new Error(`${(error as Error).message} in column "${column.name}" on line ${line}`, {
-        cause: error,
-      })
+      if (!(error instanceof ParseError)) throw error
+      throw new ParseError(
+        `${error.message} in column "${column.name}" on line ${line}`,
+        { type: 'line', line },
+        {
+          cause: error,
+        }
+      )
     }
   }
 
   function required<T>(column: Column, parse: (value: string) => T) {
     let value = read(column, parse)
     if (value === null)
-      throw new Error(`Expected a value in column "${column.name}" on line ${line}`)
+      throw new ParseError(`Expected a value in column "${column.name}" on line ${line}`, {
+        type: 'line',
+        line,
+      })
     return value
   }
 
@@ -217,12 +239,16 @@ function readTransaction(
     let inflow = read(credit, amount)
     let outflow = read(debit, amount)
     if ((inflow === null) === (outflow === null)) {
-      throw new Error(
-        `Expected an amount in either column "${credit.name}" or "${debit.name}", got ${inflow === null ? 'neither' : 'both'} on line ${line}`
+      throw new ParseError(
+        `Expected an amount in either column "${credit.name}" or "${debit.name}", got ${inflow === null ? 'neither' : 'both'} on line ${line}`,
+        { type: 'line', line }
       )
     }
     if (inflow !== null && inflow < 0) {
-      throw new Error(`Expected a positive amount in column "${credit.name}" on line ${line}`)
+      throw new ParseError(
+        `Expected a positive amount in column "${credit.name}" on line ${line}`,
+        { type: 'line', line }
+      )
     }
     // Banks write what goes out as a positive number in some exports and with a minus in others,
     // such as KBC's `debet`. It's money that went out either way. Not `-Math.abs(…)`, because that

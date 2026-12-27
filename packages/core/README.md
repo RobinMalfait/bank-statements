@@ -19,6 +19,10 @@ every format, and is `null` when the file doesn't carry it. What a format has be
 
 What's specific to one country goes in a subpath of its own, such as `/be` for Belgium.
 
+Every parser throws a `ParseError` for a file it can't read. Its message says what was expected and
+quotes what was found, and its `location` says where, as data: `{ type: 'line', line: 3 }`,
+`{ type: 'element', path: 'Document/BkToCstmrStmt/Stmt[1]/Ntry[2]' }`, or `null`.
+
 ## Where each field comes from
 
 The CODA column names the record, such as 2.1 for the first part of a movement, and the MT940 column the field, such as `:61:`. MT940's counterparty is in `:86:`, which each bank lays out in its own way, so only the bank presets read it. The CAMT.053 column names the element, below `Stmt` or `Ntry` unless it starts there. A CAMT.052 report maps the same, below `Rpt`, and its interim balances, `ITBD` and `ITAV`, are neither balance. `TxDtls` is the only transaction details of an entry, or a part of a batch in `details`.

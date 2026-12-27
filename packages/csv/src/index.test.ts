@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { growth } from '@robinmalfait/bank-statement-core/testing'
+import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
 import { decode, guess, parse, toStatements, type Options } from '.'
 
 let options: Options = {
@@ -213,7 +213,7 @@ describe('parse', () => {
     ['Date;Bedrag\n01/02/2026;1\n', 'Expected a header with the columns "Datum", "Bedrag"'],
     ['Datum;Bedrag;Datum\n', 'Expected one column "Datum", got several on line 1'],
   ])('throws on %j', (csv, message) => {
-    expect(() => parse(csv, options)).toThrow(new Error(message))
+    expect(() => parse(csv, options)).toThrow(parseError(message))
   })
 
   it('throws on a currency that is not 3 uppercase letters', () => {
@@ -236,7 +236,7 @@ describe('parse', () => {
         columns,
       })
     ).toThrow(
-      new Error(
+      parseError(
         `Expected an ISO 4217 currency code, got "${'Jan Peeters '.repeat(4).slice(0, 40)}…" in column "Munt" on line 2`
       )
     )
@@ -466,7 +466,7 @@ describe('guess', () => {
       'Expected a column with dates in the header on line 1, which has 3 columns',
     ],
   ])('throws on %j', (csv, message) => {
-    expect(() => guess(csv)).toThrow(new Error(message))
+    expect(() => guess(csv)).toThrow(parseError(message))
   })
 })
 
@@ -716,18 +716,21 @@ describe('toStatements', () => {
     [
       'Datum;Bedrag;OGM\n01/02/2026;1;\n',
       { account: ' ', currency: 'EUR' },
-      'Expected an account number in the account option, got an empty one',
+      new Error('Expected an account number in the account option, got an empty one'),
     ],
     [
       'Datum;Bedrag;OGM\n01/02/2026;1;\n',
       { account: 'BE68539007547034', currency: 'euro' },
-      'Expected an ISO 4217 currency code, got "euro" in the currency option',
+      new Error('Expected an ISO 4217 currency code, got "euro" in the currency option'),
     ],
-  ])('throws on %j with %j', (csv, statementOptions, message) => {
+  ])('throws on %j with %j', (csv, statementOptions, error) => {
     let table = parse(csv, {
       ...options,
       columns: { booking_date: 'Datum', amount: 'Bedrag', structured_communication: 'OGM' },
     })
-    expect(() => toStatements(table, statementOptions)).toThrow(new Error(message))
+    // A wrong option is the caller's mistake, not the file's
+    expect(() => toStatements(table, statementOptions)).toThrow(
+      typeof error === 'string' ? parseError(error) : error
+    )
   })
 })

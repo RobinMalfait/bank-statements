@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parse, toStatements } from './index.ts'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 
 function sample(name: string) {
   return readFileSync(new URL(`./samples/${name}`, import.meta.url), 'utf8')
@@ -282,7 +283,7 @@ describe('maps a camt.052 report', () => {
       .replace('<Bal>', `${balances}<Bal>`)
 
     expect(() => toStatements(parse(xml))).toThrowError(
-      new Error(
+      parseError(
         'Expected a closing balance of 100.000, got 90.000 in Document/BkToCstmrAcctRpt/Rpt[1]'
       )
     )
@@ -401,7 +402,7 @@ describe('checks that the balances add up', () => {
 
   it('throws when they don’t', () => {
     expect(() => toStatements(parse(closing('92.50', 'CRDT')))).toThrowError(
-      new Error(
+      parseError(
         'Expected a closing balance of -92.500, got 92.500 in Document/BkToCstmrStmt/Stmt[1]'
       )
     )
