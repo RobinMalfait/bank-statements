@@ -260,7 +260,12 @@ it('should accept exactly one pair of check digits for each IBAN and creditor re
   await fc.assert(
     fc.property(
       fc.oneof(
-        fc.tuple(fc.stringMatching(/^[A-Z]{2}$/), fc.stringMatching(/^[A-Z0-9]{1,30}$/)),
+        // An IBAN's country is never RF, whose 30 characters would be too long for a creditor
+        // reference
+        fc.tuple(
+          fc.stringMatching(/^[A-Z]{2}$/).filter((country) => country !== 'RF'),
+          fc.stringMatching(/^[A-Z0-9]{1,30}$/)
+        ),
         fc.tuple(fc.constant('RF'), fc.stringMatching(/^[A-Z0-9]{1,21}$/))
       ),
       ([prefix, body]) => {

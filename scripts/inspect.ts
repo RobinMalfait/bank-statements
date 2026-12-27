@@ -282,12 +282,13 @@ function join(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join('  ')
 }
 
-// Amounts are in thousandths
+// Amounts are in thousandths. Dividing them by 1,000 would round the last digits of a large amount,
+// so the whole part and the thousandths are written separately.
 function decimal(value: number) {
-  return (value / 1_000).toLocaleString('en', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 3,
-  })
+  let whole = Math.trunc(Math.abs(value) / 1_000).toLocaleString('en')
+  let thousandths = `${Math.abs(value) % 1_000}`.padStart(3, '0')
+  if (thousandths.endsWith('0')) thousandths = thousandths.slice(0, 2)
+  return `${value < 0 ? '-' : ''}${whole}.${thousandths}`
 }
 
 function amount(value: number) {
@@ -391,7 +392,9 @@ function fieldNode(key: string, value: unknown): Node | null {
   return { label: dim(key), value: `${value}`.replaceAll('\n', ', ') }
 }
 
+// CODA's coupon amount (011) is a decimal number with 6 decimals, not thousandths
 function isAmountField(key: string) {
+  if (key === 'coupon_amount') return false
   return (
     ['amount', 'balance', 'sum', 'total', 'debit', 'credit'].includes(key) ||
     key.endsWith('_amount') ||
