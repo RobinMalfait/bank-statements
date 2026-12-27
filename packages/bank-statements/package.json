@@ -1,16 +1,20 @@
 {
   "name": "@robinmalfait/bank-statements",
   "version": "0.0.0",
-  "private": true,
   "description": "Read bank statement exports and detect their format and bank",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "vitest run",
     "tdd": "vitest watch",
-    "typecheck": "tsc --noEmit"
+    "build": "rm -rf dist && bun build ./src/index.ts --outdir dist --target browser --format esm --minify --packages external && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
   "author": "Robin Malfait",
   "license": "MIT",
@@ -28,5 +32,14 @@
   },
   "devDependencies": {
     "fast-check": "^5.0.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
   }
 }

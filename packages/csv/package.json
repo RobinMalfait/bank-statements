@@ -1,7 +1,6 @@
 {
   "name": "@robinmalfait/csv-parser",
   "version": "0.0.0",
-  "private": true,
   "description": "Parse the CSV exports of bank statements",
   "type": "module",
   "exports": {
@@ -16,7 +15,8 @@
     "bench": "node src/index.bench.ts",
     "inspect": "node ../../scripts/inspect.ts --format csv",
     "build": "rm -rf dist && bun build ./src/index.ts --outdir dist --target browser --format esm --minify --packages external && tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
   "keywords": [
     "csv",
@@ -39,6 +39,7 @@
     "@robinmalfait/bank-statement-core": "workspace:^"
   },
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",

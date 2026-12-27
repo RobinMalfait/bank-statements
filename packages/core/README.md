@@ -1,6 +1,6 @@
 # Bank statement core
 
-The types and helpers that every parser in this repository shares. Not published yet.
+The types and helpers that every parser in this repository shares.
 
 ```ts
 import { parseDate, parseDecimalAmount, isValidIban } from '@robinmalfait/bank-statement-core'

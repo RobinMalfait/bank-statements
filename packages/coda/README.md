@@ -1,6 +1,6 @@
 # CODA (`.cod`) parser
 
-Parses Belgian bank statements in the [CODA 2.7](./resources/standard-coda-2.7-en.pdf) format.
+Parses Belgian bank statements in the [CODA 2.7](https://github.com/RobinMalfait/bank-statements/blob/main/packages/coda/resources/standard-coda-2.7-en.pdf) format.
 
 ```ts
 import { parse } from '@robinmalfait/coda-parser'

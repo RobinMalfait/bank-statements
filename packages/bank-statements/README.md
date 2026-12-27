@@ -1,6 +1,6 @@
 # Bank statements
 
-Not published yet. `read` reads a bank statement export, detects its format and bank, and returns its statements in the shape every format shares. The package also has the presets, how specific banks use a format, and re-exports every parser and the core types.
+`read` reads a bank statement export, detects its format and bank, and returns its statements in the shape every format shares. The package also has the presets, how specific banks use a format, and re-exports every parser and the core types.
 
 ```ts
 import { read } from '@robinmalfait/bank-statements'

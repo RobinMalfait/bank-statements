@@ -13,9 +13,8 @@ packages/core             @robinmalfait/bank-statement-core: the shared types an
 scripts/inspect.ts        pnpm inspect: detects the format and the preset of real files
 ```
 
-Each package is released on its own, with its own version, changelog and tags
-(`@robinmalfait/coda-parser@1.1.0`). None is published under these names yet: the CODA parser is on
-npm as `coda-parser`, up to 1.0.1 from before the rename, and the other packages are private. The
+The packages are released together, with the same version, one tag (`v1.1.0`) and a changelog
+each. The CODA parser was on npm as `coda-parser` up to 1.0.1, from before the rename. The
 repository only holds bank statement formats and how banks use them. Parsers for anything else
 belong elsewhere.
 
@@ -136,7 +135,7 @@ of statements for a busy account.
 A pnpm workspace. The root holds what every package shares: Prettier, TypeScript, Vitest, the
 `devEngines` that pin pnpm, Node and Bun, and `tsconfig.base.json`, which each package's
 `tsconfig.json` extends. `pnpm test`, `pnpm typecheck` and `pnpm build` run in every package that
-has them: `bank-statements` isn't built, because it isn't published yet. `pnpm test` also runs the
+has them. `pnpm test` also runs the
 tests in `scripts/`.
 
 `pnpm inspect` in the root detects the format and the preset of real files, and shows the parser's
@@ -156,18 +155,17 @@ read each other's source directly, without building first.
 
 ## Releasing
 
-Releases are manual, one package at a time. Bump its version, update its `CHANGELOG.md` in the
-[Keep a Changelog](https://keepachangelog.com) format, then publish and tag it:
+Releases are manual, and every package gets the same version, also one that didn't change, so an
+app never has to work out which versions go together. Bump the version of each package, update each
+`CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com) format, then publish and tag
+them:
 
 ```sh
-pnpm --filter @robinmalfait/coda-parser publish
-git tag @robinmalfait/coda-parser@x.y.z
+pnpm -r publish
+git tag vx.y.z
 ```
 
-A package can only be published after the packages it depends on. Every parser depends on
-`bank-statement-core`, which is still private and unpublished, so `publish` fails with
-`ERR_PNPM_PRIVATE_WORKSPACE_DEPENDENCY`, also for `coda-parser`, until core is published first.
-
-`publish` runs the package's `prepublishOnly`: the type check, the tests and the build. Only
-`coda-parser` has one so far, so add it to a package before its first release. The tags so far are
-`v1.0.0` and `v1.0.1`, from before the monorepo, when `coda-parser` was the only package.
+`pnpm -r publish` publishes the packages after the packages they depend on, so core comes first, and
+swaps `workspace:^` for the version. Each package's `prepublishOnly` runs its type check, tests and
+build first. The tags `v1.0.0` and `v1.0.1` are from before the monorepo, when `coda-parser` was the
+only package.
