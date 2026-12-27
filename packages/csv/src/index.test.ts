@@ -87,6 +87,20 @@ describe('parse', () => {
     ])
   })
 
+  it('counts a carriage return inside quotes on the first line as a line only in a file of them', () => {
+    let csv = '"Datum\rx";Bedrag\n01/02/2026;1,50\n02/02/2026;BROKEN\n'
+
+    let read = (csv: string) => () =>
+      parse(csv, { ...options, columns: { booking_date: 'Datum\rx', amount: 'Bedrag' } })
+
+    expect(read(csv)).toThrow(
+      parseError('Expected an amount, got "BROKEN" in column "Bedrag" on line 3')
+    )
+    expect(read(csv.replaceAll('\n', '\r'))).toThrow(
+      parseError('Expected an amount, got "BROKEN" in column "Bedrag" on line 4')
+    )
+  })
+
   it('finds the header below the lines a bank writes above it', () => {
     let csv = 'Laatste saldo;1.234,56 EUR\n;\nDatum;Bedrag\n01/02/2026;1\n'
 
@@ -406,6 +420,243 @@ describe('guess', () => {
     expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-2500, -3500])
   })
 
+  it('reads the dates and the amount only from columns that fill every row', () => {
+    // An empty due date or original amount on one row, and two columns that both go out
+    let cases = [
+      [
+        'Vervaldatum;Datum;Bedrag\n;15/01/2026;-10,00\n16/01/2026;16/01/2026;20,00\n',
+        'Datum',
+        'Bedrag',
+      ],
+      [
+        'Datum;Oorspronkelijk bedrag;Bedrag\n15/01/2026;;-10,00\n16/01/2026;;20,00\n',
+        'Datum',
+        'Bedrag',
+      ],
+    ] as const
+    for (let [csv, booking_date, amount] of cases) {
+      let { options } = guess(csv)
+      expect(options.columns).toMatchObject({ booking_date, amount })
+      expect(parse(csv, options).transactions).toHaveLength(2)
+    }
+
+    expect(() => guess('Datum;A;B\n15/01/2026;-10,00;\n16/01/2026;;-20,00\n')).toThrow(
+      parseError('Expected a column with amounts in the header on line 1, which has 3 columns')
+    )
+  })
+
+  it("throws on a column named as the amount that doesn't hold amounts, instead of taking another", () => {
+    // `1234.567` can't have a point between thousands, unlike the fee's comma
+    let csv = 'Datum;Bedrag;Kosten\n13/12/2025;1234.567;2,50\n'
+
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        'Expected amounts with the decimal mark of the others in column 2, which is named as the amount, on line 2'
+      )
+    )
+  })
+
+  it('reads 1234.567 with a decimal point, which has no point between thousands', () => {
+    let csv = 'Datum;Bedrag\n13/12/2025;1234.567\n'
+    let { options } = guess(csv)
+
+    expect(options.decimal).toBe('.')
+    expect(parse(csv, options).transactions[0].amount).toBe(1234567)
+  })
+
+  it.each([
+    [
+      'a blank',
+      '100,00',
+      '',
+      'Expected an amount in column 3, which is named as the amount, on line 3',
+    ],
+    [
+      'no amount',
+      'BROKEN',
+      '1,00',
+      'Expected amounts with the decimal mark of the others in column 3, which is named as the amount, on line 2',
+    ],
+  ])(
+    'throws on %s in the column named as the amount next to an amount currency',
+    (_, first, second, message) => {
+      let csv = `Date;Amount Currency;Amount;Fee\n13/12/2025;EUR;${first};2,00\n14/12/2025;EUR;${second};3,00\n`
+
+      expect(() => guess(csv)).toThrow(parseError(message))
+    }
+  )
+
+  it.each([
+    ['before', 'Date;Amount;Fee Amount\n13/12/2025;100,00;2,00\n14/12/2025;;3,00\n', 2],
+    ['after', 'Date;Fee Amount;Amount\n13/12/2025;2,00;100,00\n14/12/2025;3,00;\n', 3],
+  ])('throws on a blank in a column named only Amount %s a longer name', (_, csv, column) => {
+    expect(() => guess(csv)).toThrow(
+      parseError(`Expected an amount in column ${column}, which is named as the amount, on line 3`)
+    )
+  })
+
+  it('throws on a column named as the amount without any', () => {
+    expect(() => guess('Datum;Bedrag;Kosten\n13/12/2025;;2,50\n14/12/2025;;3,00\n')).toThrow(
+      parseError('Expected an amount in column 2, which is named as the amount, on line 2')
+    )
+  })
+
+  it('throws on a blank in the column named as the amount, instead of taking a fee', () => {
+    let csv = 'Datum;Bedrag;Kosten\n13/12/2025;100,00;2,00\n14/12/2025;;3,00\n'
+
+    expect(() => guess(csv)).toThrow(
+      parseError('Expected an amount in column 2, which is named as the amount, on line 3')
+    )
+  })
+
+  it.each([
+    ['no sign next to a debit', '100,00;Debet', '5,00;Credit', 2],
+    ['a debit without a minus after one with', '-100,00;Debet', '5,00;Debet', 3],
+    ['a credit with a minus', '-100,00;Debet', '-5,00;Credit', 3],
+    ['no sign next to DR', '100,00;DR', '5,00;CR', 2],
+  ])('throws on an amount with %s', (_, first, second, line) => {
+    let csv = `Datum;Bedrag;Debet/Credit\n13/12/2025;${first}\n14/12/2025;${second}\n`
+
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        `Expected the sign of the amount to agree with column 3, which says whether it goes in or out, on line ${line}`
+      )
+    )
+  })
+
+  it.each([
+    ['Amount Currency', 'Date;Amount Currency;Amount\n13/12/2025;EUR;10,00\n', 'Amount'],
+    [
+      'Amount Currency next to debits and credits',
+      'Date;Debit;Credit;Amount Currency\n13/12/2025;10,00;;EUR\n14/12/2025;;20,00;EUR\n',
+      { credit: 'Credit', debit: 'Debit' },
+    ],
+    [
+      'an original amount with its currency',
+      'Date;Original amount;Amount\n13/12/2025;10,00 USD;9,20\n',
+      'Amount',
+    ],
+  ])('takes the amount next to a column named after it, such as %s', (_, csv, amount) => {
+    expect(guess(csv).options.columns.amount).toEqual(amount)
+  })
+
+  it('pairs later columns of money in and out when the first two both have minuses', () => {
+    let csv = [
+      'Datum;X;Y;P;Q',
+      '15/01/2026;-1,00;;5,00;',
+      '16/01/2026;-2,00;;;-6,00',
+      '17/01/2026;;-3,00;;-7,00',
+    ].join('\n')
+
+    expect(guess(csv).options.columns.amount).toEqual({ debit: 'Q', credit: 'P' })
+  })
+
+  it.each([
+    [
+      'after',
+      'Date;Amount;Reference;Debit/Credit\n13/12/2025;10,00;Credit;Debit\n14/12/2025;2,00;Credit;Credit\n',
+      4,
+    ],
+    [
+      'before',
+      'Date;Amount;Debit/Credit;Reference\n13/12/2025;10,00;Debit;Credit\n14/12/2025;2,00;Credit;Credit\n',
+      3,
+    ],
+  ])('checks a column of directions %s a reference with those words', (_, csv, column) => {
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        `Expected the sign of the amount to agree with column ${column}, which says whether it goes in or out, on line 2`
+      )
+    )
+  })
+
+  it.each([
+    ['inferred', 'Date;X;Y;Debit/Credit\n13/12/2025;100,00;;Credit\n14/12/2025;;5,00;Debit\n'],
+    ['named', 'Date;Debit;Credit;Type\n13/12/2025;100,00;;Credit\n14/12/2025;;5,00;Debit\n'],
+  ])('throws on %s columns of money in and out that disagree with the directions', (_, csv) => {
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        'Expected the sign of the amount to agree with column 4, which says whether it goes in or out, on line 2'
+      )
+    )
+  })
+
+  it.each([
+    ['comes first', 'Date;Fee Amount;Amount\n13/12/2025;2,00;100,00\n14/12/2025;3,00;200,00\n'],
+    ['comes last', 'Date;Amount;Fee Amount\n13/12/2025;100,00;2,00\n14/12/2025;200,00;3,00\n'],
+  ])('takes the column named only Amount when one with a longer name %s', (_, csv) => {
+    expect(guess(csv).options.columns.amount).toBe('Amount')
+  })
+
+  it.each(['Amount;Amount', 'Amount;AMOUNT'])(
+    'throws on two columns named only Amount, %s',
+    (names) => {
+      expect(() => guess(`Date;${names};Fee\n13/12/2025;1,00;2,00;3,00\n`)).toThrow(
+        parseError('Expected one column named as the amount, got several in the header on line 1')
+      )
+    }
+  )
+
+  it.each([
+    ['Deposits;Withdrawals', '1000.00;', ';500.00'],
+    ['Withdrawals;Deposits', ';1000.00', '500.00;'],
+  ])('reads %s as money in and out', (names, first, second) => {
+    let csv = `Date;Description;${names};Balance\n13/12/2025;Salary;${first};1200.00\n14/12/2025;Rent;${second};700.00\n`
+    let { options } = guess(csv)
+
+    expect(options.columns.amount).toEqual({ credit: 'Deposits', debit: 'Withdrawals' })
+    expect(parse(csv, options).transactions.map(({ amount }) => amount)).toEqual([1000000, -500000])
+  })
+
+  it('checks the pair of money in and out it took, not a lone column named Credit', () => {
+    let csv = 'Date;Credit;X;Y;Type\n13/12/2025;100,00;100,00;;Credit\n14/12/2025;;;5,00;Debit\n'
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        'Expected the sign of the amount to agree with column 5, which says whether it goes in or out, on line 2'
+      )
+    )
+  })
+
+  it('throws on a value that is no direction in a column named after both', () => {
+    let csv = 'Date;Amount;Debit/Credit\n13/12/2025;-100,00;Debit\n14/12/2025;5,00;Other\n'
+    expect(() => guess(csv)).toThrow(
+      parseError(
+        'Expected debit or credit in column 3, which says whether an amount goes in or out, on line 3'
+      )
+    )
+    // Only D and C, which elsewhere could be a code of something else
+    let letters = 'Date;Amount;D/C\n13/12/2025;100,00;D\n14/12/2025;5,00;D\n'
+    expect(() => guess(letters)).toThrow(
+      parseError(
+        'Expected the sign of the amount to agree with column 3, which says whether it goes in or out, on line 2'
+      )
+    )
+  })
+
+  it('reads columns of money in and out that agree with the directions', () => {
+    let csv = 'Date;Debit;Credit;Type\n13/12/2025;100,00;;Debit\n14/12/2025;;5,00;Credit\n'
+    expect(guess(csv).options.columns.amount).toEqual({ credit: 'Credit', debit: 'Debit' })
+  })
+
+  it('reads amounts whose signs agree with the column that says which way they went', () => {
+    let csv = 'Datum;Bedrag;Debet/Credit\n13/12/2025;-100,00;Debet\n14/12/2025;5,00;Credit\n'
+    expect(guess(csv).options.columns.amount).toBe('Bedrag')
+    // Only money in, so the column only says the same again
+    expect(guess(csv.replace('-100,00;Debet', '100,00;Credit')).options.columns.amount).toBe(
+      'Bedrag'
+    )
+    // A reference of only C or only D isn't a direction
+    let reference = 'Datum;Bedrag;Ref\n13/12/2025;100,00;D\n14/12/2025;5,00;D\n'
+    expect(guess(reference).options.columns.amount).toBe('Bedrag')
+  })
+
+  it('returns a guess of its own each time', () => {
+    let csv = 'Datum;Bedrag\n01/02/2026;1,00\n'
+    guess(csv).options.date.order = 'MDY'
+
+    expect(guess(csv).options.date).toEqual({ order: 'DMY', separator: '/' })
+  })
+
   it('reads a file with thousands of columns in linear time', () => {
     // A file of 2 rows, 40,000 columns of text, took 6.5 s
     let wide = (columns: number) => {
@@ -421,12 +672,41 @@ describe('guess', () => {
     expect(growth(wide, guess, 2_500)).toBeLessThan(10)
   })
 
+  it('parses a file with many columns of one role in linear time', () => {
+    // 130,000 address columns ran out of stack, and 8,000 took 855 ms
+    let wide = (columns: number) => {
+      let names = Array.from({ length: columns }, (_, i) => `Adres${i}`)
+      return `Datum;Bedrag;${names.join(';')}\n24/12/2026;1,00;${names.map(() => 'x').join(';')}\n`
+    }
+    let read = (text: string) => parse(text, guess(text).options)
+
+    expect(read(wide(130_000)).transactions).toHaveLength(1)
+    expect(growth(wide, read, 2_000)).toBeLessThan(10)
+  })
+
   it('finds the credit and debit columns among thousands of amounts in linear time', () => {
     // 6,000 columns of amounts took 5.2 s, comparing every pair of them
     let wide = (columns: number) => {
       let names = Array.from({ length: columns }, (_, i) => `c${i}`)
       let amounts = Array.from({ length: columns }, (_, i) => `${i},50`)
       return `Datum;${names.join(';')};X;Y\n24/12/2026;${amounts.join(';')};1,00;\n25/12/2026;${amounts.join(';')};;2,00\n`
+    }
+
+    expect(guess(wide(6_000)).options.columns.amount).toEqual({ credit: 'Y', debit: 'X' })
+    expect(growth(wide, guess, 1_500)).toBeLessThan(10)
+  })
+
+  it('passes over thousands of columns of money out without money in, in linear time', () => {
+    // Every column had one that fills the other rows, but with minuses as well, and each one
+    // searched all of those again: 8,000 columns took 3 s
+    let wide = (columns: number) => {
+      let names = Array.from({ length: columns }, (_, i) => `c${i}`)
+      // Even columns fill the first two rows, odd columns the third
+      let row = (n: number) =>
+        Array.from({ length: columns }, (_, i) => ((i % 2 === 0) === n < 2 ? '-1,00' : '')).join(
+          ';'
+        )
+      return `Datum;${names.join(';')};X;Y\n24/12/2026;${row(0)};1,00;\n25/12/2026;${row(1)};;2,00\n26/12/2026;${row(2)};;3,00\n`
     }
 
     expect(guess(wide(6_000)).options.columns.amount).toEqual({ credit: 'Y', debit: 'X' })

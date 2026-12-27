@@ -82,6 +82,9 @@ export class RowReader {
     if (i >= text.length) return null
 
     let start = line
+    // Inside quotes, a carriage return without a line feed only ends a line in a file whose lines all
+    // end that way, which the end of the first row tells
+    let bareReturns = 0
     let cells: string[] = []
     while (true) {
       if (text.charCodeAt(i) === QUOTE) {
@@ -103,8 +106,11 @@ export class RowReader {
             from = i
             continue
           }
-          if (code === LF || (code === CR && crOnly !== false && text.charCodeAt(i + 1) !== LF)) {
+          if (code === LF) {
             line++
+          } else if (code === CR && text.charCodeAt(i + 1) !== LF) {
+            if (crOnly === true) line++
+            else if (crOnly === null) bareReturns++
           }
           i++
         }
@@ -142,6 +148,7 @@ export class RowReader {
     if (i < text.length) {
       let cr = text.charCodeAt(i) === CR && text.charCodeAt(i + 1) !== LF
       crOnly ??= cr
+      if (crOnly) line += bareReturns
       if (cr && !crOnly) {
         throw new ParseError(`Expected a line feed after a carriage return on line ${line}`, {
           type: 'line',
