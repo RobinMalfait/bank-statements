@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-27
+
+### Fixed
+
+- `read` reads a CAMT counterparty's account with a proxy (`Prxy`) or without an `Id`, through `@robinmalfait/camt-parser` 1.1.1
+
 ## [1.1.0] - 2026-12-27
 
 ### Added
 
 - `read`, which detects the format and the bank of an export and says how sure it is, the CSV and MT940 presets of Belgian and international banks, and every parser. The first release, at the version of every package in this repository
 
-[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.0...HEAD
+[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/RobinMalfait/bank-statements/releases/tag/v1.1.0
