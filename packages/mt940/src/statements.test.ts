@@ -69,6 +69,8 @@ describe('toStatements', () => {
               value:
                 '/IREF/MAIN100//CNTP/NL41INGB0751121812/INGBNL2AXXX/BIERVERBO\nND N.V.///REMI/USTD//2510000/',
             },
+            // The supplementary details on the line after `:61:`
+            additional_information: '/TRCD/00100/',
             details: [],
             source: parsed[0].transactions[0],
           },
@@ -89,6 +91,7 @@ describe('toStatements', () => {
             instructed_amount: null,
             counterparty: { name: null, account: null, address: null, ultimate: null },
             communication: null,
+            additional_information: null,
             details: [],
             source: parsed[0].transactions[1],
           },
@@ -142,6 +145,7 @@ describe('toStatements', () => {
             instructed_amount: null,
             counterparty: { name: null, account: null, address: null, ultimate: null },
             communication: null,
+            additional_information: null,
             details: [],
             source: parsed[0].transactions[0],
           },

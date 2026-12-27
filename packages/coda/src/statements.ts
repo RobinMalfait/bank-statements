@@ -71,6 +71,7 @@ function toTransaction(movement: Movement, currency: string): Transaction<Moveme
   let address: Address | null = null
   let counterpartyName = counterparty.name
   let ultimate: string | null = null
+  let fromBank: string[] = []
   for (let { communication } of movement.information) {
     if (communication.type !== 'structured') continue
     switch (communication.code) {
@@ -78,6 +79,11 @@ function toTransaction(movement: Movement, currency: string): Transaction<Moveme
         let lines = [communication.address, communication.locality].filter((line) => line !== '')
         if (lines.length > 0) address = { lines, country: null }
         counterpartyName ||= communication.name
+        break
+      }
+
+      case 2: {
+        if (communication.value !== '') fromBank.push(communication.value)
         break
       }
 
@@ -153,6 +159,8 @@ function toTransaction(movement: Movement, currency: string): Transaction<Moveme
       ultimate,
     },
     communication: toCommunication(movement.communication),
+    // What the bank writes besides the communication: communication 002 in an information record
+    additional_information: fromBank.length > 0 ? fromBank.join('\n') : null,
     details: movement.details.map((detail) => toTransaction(detail, currency)),
     source: movement,
   }

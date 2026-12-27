@@ -106,6 +106,7 @@ function toTransaction(row: Transaction, currency: string): SharedTransaction<Tr
       ultimate: null,
     },
     communication: toCommunication(row),
+    additional_information: row.description,
     details: [],
     source: row,
   }

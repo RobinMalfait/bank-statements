@@ -142,6 +142,8 @@ function toTransaction(entry: Entry): Transaction<Source> {
       entry.account_servicer_reference ?? single?.references?.account_servicer_reference ?? null,
     code: entry.bank_transaction_code,
     amount_details: single?.amount_details ?? entry.amount_details,
+    // The transaction's own says more than the entry's, as with the amount details
+    additional_information: single?.additional_information ?? entry.additional_information,
     parts,
     source: entry,
   })
@@ -173,6 +175,7 @@ function toPart(entry: Entry, details: TransactionDetails) {
     bank_reference: details.references?.account_servicer_reference ?? null,
     code: details.bank_transaction_code ?? entry.bank_transaction_code,
     amount_details: details.amount_details,
+    additional_information: details.additional_information,
     parts: [],
     source: details,
   })
@@ -186,6 +189,7 @@ function build(input: {
   bank_reference: string | null
   code: BankTransactionCode
   amount_details: Entry['amount_details']
+  additional_information: string | null
   parts: Transaction<Source>[]
   source: Source
 }): Transaction<Source> {
@@ -244,6 +248,7 @@ function build(input: {
           parties?.ultimate_debtor ?? null
         ),
     communication: toCommunication(details),
+    additional_information: input.additional_information,
     details: input.parts,
     source: input.source,
   }

@@ -55,13 +55,14 @@ export function parse(contents: string) {
 }
 
 // The id of each transaction in Wise is the bank's reference, because the statement lines only have
-// `NONREF`
+// `NONREF`. It's in the supplementary details, so it isn't additional information as well.
 export function toStatements(statements: ReturnType<typeof parse>) {
   // The statements are new objects that `toMT940Statements` just created, so they can be updated in
   // place
   return toMT940Statements(statements).map((statement) => {
     for (let transaction of statement.transactions) {
       transaction.bank_reference ??= transaction.source.id
+      transaction.additional_information = null
     }
     return statement
   })

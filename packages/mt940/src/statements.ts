@@ -117,6 +117,7 @@ function toTransaction<T extends Transaction>(
       transaction.information === null
         ? null
         : { type: 'unstructured', value: transaction.information },
+    additional_information: transaction.supplementary_details,
     details: [],
     source: transaction,
   }

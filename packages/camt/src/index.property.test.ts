@@ -831,6 +831,7 @@ function expectedTransaction(version: Version, entry: GeneratedEntry) {
       value_date: day(entry.input.value_date),
       bank_reference: null,
       code,
+      additional_information: transaction.input.additional_information,
       details: [],
       source: expect.objectContaining(transaction.value),
     })
@@ -846,6 +847,8 @@ function expectedTransaction(version: Version, entry: GeneratedEntry) {
     value_date: day(entry.input.value_date),
     bank_reference: entry.input.account_servicer_reference,
     code,
+    additional_information:
+      single?.input.additional_information ?? entry.input.additional_information,
     details,
     source: expect.objectContaining(entry.value),
   })

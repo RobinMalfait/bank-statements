@@ -81,6 +81,24 @@ function movement(input: {
   ]
 }
 
+// Records 3.1 and 3.2 of an information record with a structured communication of at most 73 + 105
+// characters, starting with its code
+function information(id: string, communication: string) {
+  return [
+    record({
+      1: '31',
+      3: id,
+      11: 'BANKREF'.padEnd(21),
+      32: '00150000',
+      40: '1',
+      41: communication.slice(0, 73).padEnd(73),
+      126: '1',
+      128: '0',
+    }),
+    record({ 1: '32', 3: id, 11: communication.slice(73).padEnd(105), 126: '0', 128: '0' }),
+  ]
+}
+
 // A statement for account BE68 5390 0754 7034 (structure 2) with the given movements, the new
 // balance and trailer are derived from their totals
 function file(
@@ -254,6 +272,7 @@ it('should map a credit transfer to the shared transaction', () => {
       ultimate: null,
     },
     communication: { type: 'structured', scheme: 'BE', reference: '111050940656' },
+    additional_information: null,
     details: [],
   })
 })
@@ -363,26 +382,10 @@ it('should map the return of a SEPA direct debit when record 2.2 leaves it blank
 
 it('should map the ultimate debtor of a credit and the ultimate creditor of a debit', () => {
   // 008 = ultimate creditor, 009 = ultimate debtor: name (70) and identification code (35)
-  let information = (id: string, code: string, name: string) => {
-    let communication = `${code}${name.padEnd(70)}${'ID'.padEnd(35)}`
-    return [
-      record({
-        1: '31',
-        3: id,
-        11: 'BANKREF'.padEnd(21),
-        32: '00150000',
-        40: '1',
-        41: communication.slice(0, 73),
-        126: '1',
-        128: '0',
-      }),
-      record({ 1: '32', 3: id, 11: communication.slice(73).padEnd(105), 126: '0', 128: '0' }),
-    ]
-  }
   let records = (sequence: string, amount: number) => [
     ...movement({ id: `${sequence}0000`, amount, link: true }),
-    ...information(`${sequence}0001`, '008', 'ULTIMATE CREDITOR'),
-    ...information(`${sequence}0002`, '009', 'ULTIMATE DEBTOR'),
+    ...information(`${sequence}0001`, `008${'ULTIMATE CREDITOR'.padEnd(70)}${'ID'.padEnd(35)}`),
+    ...information(`${sequence}0002`, `009${'ULTIMATE DEBTOR'.padEnd(70)}${'ID'.padEnd(35)}`),
   ]
 
   let [statement] = toStatements(
@@ -397,6 +400,40 @@ it('should map the ultimate debtor of a credit and the ultimate creditor of a de
   expect(statement.transactions.map(({ counterparty }) => counterparty.ultimate)).toEqual([
     'ULTIMATE DEBTOR',
     'ULTIMATE CREDITOR',
+  ])
+})
+
+it('should keep what the bank writes in communication 002 as additional information', () => {
+  // 002 = Communication from the bank: 4 lines of 35 characters
+  let fromBank = (id: string, lines: string[]) =>
+    information(id, `002${lines.map((line) => line.padEnd(35)).join('')}`)
+
+  let [statement] = toStatements(
+    parse(
+      file([
+        {
+          amount: -100,
+          records: [
+            ...movement({ id: '00010000', amount: -100, communication: 'INVOICE 42', link: true }),
+            ...fromBank('00010001', ['CHARGES FOR', 'YOUR TRANSFER']),
+          ],
+        },
+        { amount: -100, records: movement({ id: '00020000', amount: -100 }) },
+      ])
+    )
+  )
+
+  expect(
+    statement.transactions.map(({ communication, additional_information }) => ({
+      communication,
+      additional_information,
+    }))
+  ).toEqual([
+    {
+      communication: { type: 'unstructured', value: 'INVOICE 42' },
+      additional_information: 'CHARGES FOR\nYOUR TRANSFER',
+    },
+    { communication: null, additional_information: null },
   ])
 })
 
