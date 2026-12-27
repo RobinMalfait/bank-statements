@@ -619,4 +619,9 @@ it('should not return the balances of a separate application', () => {
     closing_balance: null,
   })
   expect(toStatements(parse(file(movements)))[0].opening_balance).not.toBeNull()
+  // Blank or zeros name no separate application, also when the zone is shifted by a blank
+  for (let code of ['     ', ' 0000']) {
+    let ordinary = file(movements, code).replaceAll('0000000001000000', '0'.repeat(16))
+    expect(toStatements(parse(ordinary))[0].opening_balance).toMatchObject({ amount: 0 })
+  }
 })
