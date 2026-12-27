@@ -43,10 +43,12 @@ export function parse(contents: string) {
             information.startsWith('/EXCH/') && information.endsWith('/')
               ? splitDecimal(information.slice(6, -1), ',')
               : null
-          if (digits === null) {
+          let found = digits && Number(`${digits[0]}.${digits[1]}`)
+          // Hundreds of digits make a rate that's `Infinity`
+          if (found === null || !Number.isFinite(found)) {
             throw new ParseError(`Expected /EXCH/…/, got ${quote(information)} in ${where}`, null)
           }
-          rate = Number(`${digits[0]}.${digits[1]}`)
+          rate = found
         }
 
         return update(transaction, { id, exchange_rate: rate })

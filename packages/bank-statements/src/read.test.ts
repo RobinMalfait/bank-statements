@@ -32,6 +32,47 @@ it('says which checks verified a file', () => {
   expect(read(sample('mt940/src/samples/ing-mt942.sta')).checks).toEqual(['totals'])
 })
 
+it("doesn't verify a page of a CAMT statement, whose balances the parser didn't check", () => {
+  let febelfin = sample('camt/src/samples/febelfin.xml').toString('utf-8')
+  let page = febelfin.replace('<LastPgInd>true</LastPgInd>', '<LastPgInd>false</LastPgInd>')
+
+  expect(read(page)).toMatchObject({ format: 'camt', confidence: 'likely', checks: [] })
+})
+
+it("doesn't verify a CAMT statement with an entry of a proprietary status", () => {
+  let febelfin = sample('camt/src/samples/febelfin.xml').toString('utf-8')
+  let entry = febelfin.slice(febelfin.indexOf('<Ntry>'), febelfin.indexOf('</Ntry>') + 7)
+  // Left out of the transactions, so the balances still add up without it
+  let unknown = febelfin
+    .replace(/<TxsSummry>[\s\S]*<\/TxsSummry>/, '')
+    .replace(entry, entry + entry.replace('<Sts>BOOK</Sts>', '<Sts><Prtry>UNKNOWN</Prtry></Sts>'))
+
+  expect(read(unknown)).toMatchObject({ format: 'camt', confidence: 'likely', checks: [] })
+  expect(read(febelfin.replace(/<TxsSummry>[\s\S]*<\/TxsSummry>/, ''))).toMatchObject({
+    confidence: 'verified',
+  })
+})
+
+it('reports an account in another currency than its balances', () => {
+  let febelfin = sample('camt/src/samples/febelfin.xml').toString('utf-8')
+  let usd = febelfin.replace('<Ccy>EUR</Ccy>', '<Ccy>USD</Ccy>')
+
+  expect(read(usd)).toMatchObject({
+    confidence: 'likely',
+    problems: [{ type: 'currencies', statement: 0, currencies: ['USD', 'EUR'] }],
+  })
+})
+
+it('reads a CSV export of only a header as no statements', () => {
+  let [header] = sample(kbc).toString('utf-8').split('\n')
+
+  expect(read(header)).toMatchObject({ preset: { id: 'be/kbc/csv' }, statements: [] })
+})
+
+it.each(['coda', 'mt940'] as const)('throws on an empty file read as %s', (format) => {
+  expect(() => read('', { format })).toThrow(parseError('Expected a statement, got none'))
+})
+
 it('reads XML in UTF-16', () => {
   let text = sample('camt/src/samples/febelfin.xml').toString('utf-8').replace('UTF-8', 'UTF-16')
   let bytes = new Uint8Array([0xff, 0xfe, ...Buffer.from(text, 'utf16le')])

@@ -51,7 +51,7 @@ Node, Bun and Deno has, to unpack it.
 - **Detection** works out the format and the bank of a file, parses it with the best match, and says
   how sure it is: `verified` when the balances add up in one currency, or when the totals of an MT942
   report, which has no balances, count every entry in it, `likely` when a preset matched without
-  balances to check, and `guess` when it inferred the columns of an unknown CSV. It's `read` in
+  balances that prove every entry is there, and `guess` when it inferred the columns of an unknown CSV. It's `read` in
   `bank-statements`, which also works out the encoding. Working out the container, such as a ZIP or
   an XLSX file, comes with reading those.
 
