@@ -879,6 +879,7 @@ it.each([
   ['a larger sum without more entries', ['D3,', 'D4,'], '2EUR7,01', false],
   ['entries that are not in the message, below the floor limit', ['D3,'], '3EUR4,998', true],
   ['entries that are not in the message, at the floor limit', ['D3,'], '3EUR5,', false],
+  ['entries that are not in the message, above the most each can be', ['D3,'], '3EUR4,999', false],
   ['an entry that is not in the message, of zero', ['D3,'], '2EUR3,', true],
   ['a reversal of credit, which is a debit entry', ['RC3,'], '1EUR3,', true],
   ['an expected debit', ['ED3,'], '1EUR3,', true],
