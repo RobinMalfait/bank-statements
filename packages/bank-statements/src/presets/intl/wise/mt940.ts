@@ -8,6 +8,7 @@ import {
   update,
   onlyStatements,
 } from '../../read.ts'
+import type { MT940Preset } from '../../types.ts'
 
 // Wise Europe (Belgian IBANs) and Wise Payments (British IBANs)
 export const bank = { name: 'Wise', bic: ['TRWIBEB1', 'TRWIGB2L'] }
@@ -82,3 +83,11 @@ function isWiseId(value: string) {
 }
 
 const UNDERSCORE = 0x5f
+
+export const mt940: MT940Preset<ReturnType<typeof parse>> = {
+  id: 'intl/wise/mt940',
+  bank,
+  format: 'mt940',
+  parse,
+  toStatements,
+}

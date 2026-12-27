@@ -1,4 +1,6 @@
+import type { Statement } from '@robinmalfait/bank-statement-core'
 import type { Options } from '@robinmalfait/csv-parser'
+import type { Message } from '@robinmalfait/mt940-parser'
 
 // How one bank uses a format, as data, so detection can score every preset against a file
 export type Preset = {
@@ -12,4 +14,15 @@ export type Preset = {
     filename?: string
   }
   options: Options
+}
+
+// How one bank differs from the MT940 specification, as code: its `parse` and `toStatements` wrap
+// those of `@robinmalfait/mt940-parser`. Detection picks it by the sender's BIC in front of the
+// first message.
+export type MT940Preset<Parsed extends Message[] = Message[]> = {
+  id: string
+  bank: { name: string; bic: string[] }
+  format: 'mt940'
+  parse(text: string): Parsed
+  toStatements(parsed: Parsed): Statement[]
 }

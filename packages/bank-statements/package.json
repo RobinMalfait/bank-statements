@@ -4,6 +4,9 @@
   "private": true,
   "description": "Read bank statement exports and detect their format and bank",
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "test": "vitest run",
     "tdd": "vitest watch",
@@ -18,6 +21,8 @@
   },
   "dependencies": {
     "@robinmalfait/bank-statement-core": "workspace:^",
+    "@robinmalfait/camt-parser": "workspace:^",
+    "@robinmalfait/coda-parser": "workspace:^",
     "@robinmalfait/csv-parser": "workspace:^",
     "@robinmalfait/mt940-parser": "workspace:^"
   },

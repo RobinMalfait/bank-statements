@@ -236,6 +236,12 @@ importers:
       '@robinmalfait/bank-statement-core':
         specifier: workspace:^
         version: link:../core
+      '@robinmalfait/camt-parser':
+        specifier: workspace:^
+        version: link:../camt
+      '@robinmalfait/coda-parser':
+        specifier: workspace:^
+        version: link:../coda
       '@robinmalfait/csv-parser':
         specifier: workspace:^
         version: link:../csv

@@ -1,0 +1,153 @@
+import { ParseError } from '@robinmalfait/bank-statement-core'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { read } from '@robinmalfait/bank-statements'
+
+function sample(path: string) {
+  return readFileSync(new URL(`../../${path}`, import.meta.url))
+}
+
+let kbc = 'bank-statements/src/presets/be/kbc/samples/export_BE57734001234535_20260115_0930.csv'
+let keytrade = 'bank-statements/src/presets/be/keytrade/samples/export.csv'
+let bnp = 'bank-statements/src/presets/be/bnp-paribas-fortis/samples/CSV_2026-01-15-09.30.csv'
+
+describe('detects the format', () => {
+  it.each([
+    ['coda/src/samples/sample1.cod', 'coda', 'verified'],
+    ['camt/src/samples/febelfin.xml', 'camt', 'verified'],
+    ['mt940/src/samples/ing-mt942.sta', 'mt940', 'verified'],
+    [kbc, 'csv', 'likely'],
+  ] as const)('of %s', (path, format, confidence) => {
+    let detection = read(sample(path))
+
+    expect(detection).toMatchObject({ format, confidence, problems: [] })
+    expect(detection.statements!.length).toBeGreaterThan(0)
+  })
+})
+
+it('says which checks verified a file', () => {
+  expect(read(sample('coda/src/samples/sample1.cod')).checks).toEqual(['balances'])
+  // An MT942 report has no balances, but totals that count every entry
+  expect(read(sample('mt940/src/samples/ing-mt942.sta')).checks).toEqual(['totals'])
+})
+
+it('reads XML in UTF-16', () => {
+  let text = sample('camt/src/samples/febelfin.xml').toString('utf-8').replace('UTF-8', 'UTF-16')
+  let bytes = new Uint8Array([0xff, 0xfe, ...Buffer.from(text, 'utf16le')])
+
+  expect(read(bytes)).toMatchObject({ format: 'camt', confidence: 'verified' })
+})
+
+it('refuses broken UTF-16', () => {
+  let text = sample('camt/src/samples/febelfin.xml').toString('utf-8').replace('UTF-8', 'UTF-16')
+  let bytes = Buffer.from(text, 'utf16le')
+  // A high surrogate without the low one after it
+  let broken = new Uint8Array([
+    0xff,
+    0xfe,
+    ...bytes.subarray(0, 100),
+    0x00,
+    0xd8,
+    ...bytes.subarray(100),
+  ])
+
+  expect(() => read(broken)).toThrow(parseError('Expected UTF-16 after a UTF-16 byte order mark'))
+})
+
+it('lists the other presets with the same header', () => {
+  // Fintro's export is BNP Paribas Fortis's, with the same file name
+  let detection = read(sample(bnp), { name: 'CSV_2026-01-15-09.30.csv' })
+  expect(detection.preset?.id).toBe('be/bnp-paribas-fortis/csv')
+  expect(detection.format === 'csv' && detection.others.map(({ id }) => id)).toEqual([
+    'be/fintro/csv',
+  ])
+})
+
+it('picks an MT940 preset by the sender, not the receiver', () => {
+  let ing = sample('mt940/src/samples/ing-mt942.sta').toString('utf-8')
+
+  // bunq writes its sender on its first line, which can follow blank lines
+  let bunq = [
+    'BUNQNL2A',
+    '940',
+    'BUNQNL2A',
+    ':20:3f2a9c1b7d4e5a60',
+    ':25:NL86BUNQ2000000001 EUR',
+    ':28:00002',
+    ':60F:C250101EUR1000,00',
+    ':61:2501030103C25,5NTRFNONREF',
+    ':86:/IBAN/NL58ABNA0000000001/NAME/J. Peeters/REMI/3 roses',
+    ':62F:C250331EUR1025,50',
+    '-',
+  ].join('\n')
+  expect(read(`\n\n${bunq}`).preset?.id).toBe('intl/bunq/mt940')
+
+  // An ING report sent to bunq is no bunq export
+  let toBunq = ing.replace('{2:I942INGBNL2A', '{2:I942BUNQNL2A')
+  expect(read(toBunq)).toMatchObject({ format: 'mt940', preset: null, confidence: 'verified' })
+
+  // A message from SWIFT has its sender in block 2, after the input time and date. Wise's preset
+  // only reads MT 940 statements, which shows it was picked.
+  let fromWise = ing.replace(
+    '{2:I942INGBNL2AXXXXN}',
+    '{2:O9421200260101TRWIGB2LAXXX00000000002601011200N}'
+  )
+  expect(() => read(fromWise)).toThrow('Expected an MT 940 statement, got an MT 942 report')
+})
+
+it('needs the account of an export without an account column', () => {
+  let detection = read(sample(keytrade))
+  expect(detection).toMatchObject({
+    format: 'csv',
+    preset: { id: 'be/keytrade/csv' },
+    statements: null,
+    needs: ['account'],
+  })
+
+  let withAccount = read(sample(keytrade), { account: 'BE68539007547034' })
+  expect(withAccount).toMatchObject({ statements: [{ account: { iban: 'BE68539007547034' } }] })
+  expect(withAccount.format === 'csv' && withAccount.needs).toEqual([])
+})
+
+it('guesses the columns of a CSV export without a preset', () => {
+  let detection = read('Wanneer;Bedrag;Wat\n13/01/2026;-3,50;Koffie\n14/01/2026;1.200,00;Loon\n', {
+    account: 'BE68539007547034',
+    currency: 'EUR',
+  })
+
+  expect(detection).toMatchObject({
+    format: 'csv',
+    preset: null,
+    confidence: 'guess',
+    guess: { options: { columns: { booking_date: 'Wanneer', amount: 'Bedrag' } } },
+  })
+  expect(detection.statements![0].transactions.map(({ amount }) => amount)).toEqual([
+    -3500, 1200000,
+  ])
+})
+
+it("throws a known bank's error with its location, instead of guessing the columns", () => {
+  let broken = sample(kbc).toString('utf-8').replace(';-12,40;3.087,60;', ';BROKEN;3.087,60;')
+
+  expect(() => read(broken)).toThrow(
+    new ParseError(
+      'be/kbc/csv matches the header, but: Expected an amount, got "BROKEN" in column "Bedrag" on line 2',
+      { type: 'line', line: 2 }
+    )
+  )
+})
+
+it('throws a ParseError for a file that no format reads', () => {
+  expect(() => read('Not a bank statement')).toThrow(ParseError)
+})
+
+it('reads a file with the preset it is given', () => {
+  expect(read(sample(bnp), { preset: 'be/fintro/csv' }).preset?.id).toBe('be/fintro/csv')
+  expect(() => read(sample(kbc), { preset: 'be/unknown/csv' })).toThrow(
+    'Unknown preset "be/unknown/csv"'
+  )
+  expect(() => read(sample(kbc), { preset: 'be/kbc/csv', format: 'camt' })).toThrow(
+    'Preset "be/kbc/csv" reads csv, not camt'
+  )
+})

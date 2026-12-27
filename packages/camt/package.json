@@ -5,10 +5,7 @@
   "description": "Parse ISO 20022 CAMT bank statements",
   "type": "module",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }
+    ".": "./src/index.ts"
   },
   "files": [
     "dist"
@@ -36,5 +33,13 @@
     "mitata": "^1.0.34",
     "saxes": "^6.0.0",
     "xmllint-wasm": "^5.3.0"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
   }
 }
