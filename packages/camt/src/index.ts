@@ -224,7 +224,7 @@ function readStatement(node: Node, type: 'statement' | 'report', paginatedMessag
       oneOf(node, ['CODU', 'COPY', 'DUPL'] as const)
     ),
     reporting_source: optional(node, 'RptgSrc', code),
-    account: required(node, 'Acct', readAccount),
+    account: required(node, 'Acct', readStatementAccount),
     related_account: optional(node, 'RltdAcct', readAccount),
     balances: all(node, 'Bal', readBalance),
     summary: optional(node, 'TxsSummry', readSummary),
@@ -254,15 +254,32 @@ function readPeriod(node: Node) {
 }
 
 // CashAccount20 and later
+//
+// From version 09 on (CashAccount40), an account can have a proxy instead of an Id, such as a
+// phone number, as long as it has one of the two. Banks send that in older versions too, and
+// sometimes an account with neither, so both are read in every version. See section 6.1.1.3 of
+// https://www.iso20022.org/sites/default/files/2020-12/ISO20022_MDRPart2_BankToCustomerCashManagement_2020_2021_v1_ForSEGReview.pdf
 function readAccount(node: Node) {
   return {
-    id: required(node, 'Id', readAccountIdentification),
+    id: optional(node, 'Id', readAccountIdentification),
+    // ProxyAccountIdentification1
+    proxy: optional(node, 'Prxy', (node) => ({
+      type: optional(node, 'Tp', code),
+      id: required(node, 'Id', text),
+    })),
     type: optional(node, 'Tp', code),
     currency: optional(node, 'Ccy', currency),
     name: optional(node, 'Nm', text),
     owner: optional(node, 'Ownr', readPartyIdentification),
     servicer: optional(node, 'Svcr', readFinancialInstitution),
   }
+}
+
+// The account a statement is about, which needs its Id
+function readStatementAccount(node: Node) {
+  let { id, ...account } = readAccount(node)
+  if (id === null) throw elementError(`Expected Id`, path(node))
+  return { id, ...account }
 }
 
 // AccountIdentification4Choice

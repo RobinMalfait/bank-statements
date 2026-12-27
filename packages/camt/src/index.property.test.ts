@@ -173,6 +173,7 @@ let account = iban.map((iban) => ({
   xml: el('Id', value('IBAN', iban)),
   value: {
     id: { type: 'iban', iban },
+    proxy: null,
     type: null,
     currency: null,
     name: null,

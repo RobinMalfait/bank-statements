@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Read a party's account with a proxy (`Prxy`) instead of an `Id`, as version 09 allows, or with neither, in every version, instead of throwing on the whole file. `toStatements` gives such a counterparty no account, and `parse` returns the proxy as `proxy`
+
 ## [1.1.0] - 2026-12-27
 
 ### Added
