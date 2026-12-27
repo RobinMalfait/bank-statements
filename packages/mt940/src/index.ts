@@ -576,9 +576,10 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
         }
       }
 
+      // Each missing entry is below the floor limit, so at most the limit minus one thousandth
       let missing = entries!.count - count
       let rest = entries!.amount - sum
-      if (missing < 0 || rest < 0 || (missing === 0 ? rest !== 0 : rest >= missing * limit)) {
+      if (missing < 0 || rest < 0 || rest > missing * (limit - 1)) {
         throw new ParseError(
           `Expected the ${debits ? 'debit' : 'credit'} entries in the message, and the ones below the floor limit of ${limit}, to make ${entries!.count} entries of ${entries!.amount}, got ${count} of ${sum} in the message on line ${field.lineNumber}`,
           { type: 'line', line: field.lineNumber }

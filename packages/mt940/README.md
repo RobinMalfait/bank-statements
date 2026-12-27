@@ -30,7 +30,7 @@ A statement line can also be an expected credit (`EC`) or debit (`ED`). Reversal
 
 ### Information to the account owner
 
-Banks use `:86:` in their own way: some write free text, others code words such as `/NAME/…/REMI/…` or subfields such as `?20…?32…`. The parser keeps its lines as they are, joined with `\n`, and doesn't guess which layout it is. Presets for specific banks in [`@robinmalfait/bank-statements`](../bank-statements) read them.
+Banks use `:86:` in their own way: some write free text, others code words such as `/NAME/…/REMI/…` or subfields such as `?20…?32…`. The parser keeps its lines as they are, without the spaces at their end, joined with `\n`, and doesn't guess which layout it is. Presets for specific banks in [`@robinmalfait/bank-statements`](../bank-statements) read them.
 
 ### Shared statements
 
