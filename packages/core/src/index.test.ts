@@ -48,8 +48,8 @@ it('should only quote the start of an amount or a date in an error', () => {
   )
 })
 
-it('should parse every amount the way a bank formats it', () => {
-  fc.assert(
+it('should parse every amount the way a bank formats it', async () => {
+  await fc.assert(
     fc.property(
       fc.integer({ min: -(10 ** 13), max: 10 ** 13 }),
       fc.constantFrom(',', '.'),
@@ -73,8 +73,8 @@ it('should parse every amount the way a bank formats it', () => {
   )
 })
 
-it('should agree with the calendar on which dates exist', () => {
-  fc.assert(
+it('should agree with the calendar on which dates exist', async () => {
+  await fc.assert(
     fc.property(
       fc.integer({ min: 1000, max: 9999 }),
       fc.integer({ min: 0, max: 13 }),
@@ -135,8 +135,8 @@ it('should normalize IBANs as people write them', () => {
 })
 
 // ISO 7064 MOD 97-10 detects every single changed character and every swap of two adjacent ones
-it('should reject an IBAN with one character changed or two adjacent ones swapped', () => {
-  fc.assert(
+it('should reject an IBAN with one character changed or two adjacent ones swapped', async () => {
+  await fc.assert(
     fc.property(
       fc.constantFrom(...ibans),
       fc.nat(),
@@ -210,8 +210,8 @@ it.each([
   expect(parseStructuredCommunication(value)).toBe(null)
 })
 
-it('should only accept one pair of check digits for each structured communication', () => {
-  fc.assert(
+it('should only accept one pair of check digits for each structured communication', async () => {
+  await fc.assert(
     fc.property(fc.stringMatching(/^\d{10}$/), (body) => {
       let valid = Array.from({ length: 100 }, (_, i) => body + String(i).padStart(2, '0')).filter(
         (digits) => parseStructuredCommunication(digits) !== null
@@ -250,8 +250,8 @@ function checkDigits(prefix: string, body: string) {
   return `${98n - (BigInt(numeric) % 97n)}`.padStart(2, '0')
 }
 
-it('should accept exactly one pair of check digits for each IBAN and creditor reference', () => {
-  fc.assert(
+it('should accept exactly one pair of check digits for each IBAN and creditor reference', async () => {
+  await fc.assert(
     fc.property(
       fc.oneof(
         fc.tuple(fc.stringMatching(/^[A-Z]{2}$/), fc.stringMatching(/^[A-Z0-9]{1,30}$/)),
@@ -272,8 +272,8 @@ it('should accept exactly one pair of check digits for each IBAN and creditor re
   )
 })
 
-it('should quote the first 40 characters of a value', () => {
-  fc.assert(
+it('should quote the first 40 characters of a value', async () => {
+  await fc.assert(
     fc.property(fc.string({ maxLength: 200, unit: 'binary' }), (value) => {
       let quoted = JSON.parse(quote(value)) as string
 
@@ -286,8 +286,8 @@ it('should quote the first 40 characters of a value', () => {
   )
 })
 
-it('should read an amount or a date, or throw an error that quotes at most 40 characters', () => {
-  fc.assert(
+it('should read an amount or a date, or throw an error that quotes at most 40 characters', async () => {
+  await fc.assert(
     fc.property(
       fc.oneof(
         fc.string({ maxLength: 500 }),
