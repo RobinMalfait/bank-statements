@@ -85,8 +85,8 @@ function formatAmount(thousandths: number, decimal: ',' | '.', group: string, pl
   return `${sign}${grouped}${fraction === '' ? '' : decimal + fraction}`
 }
 
-it('reads back every field that was written, on the line it starts on', () => {
-  fc.assert(
+it('reads back every field that was written, on the line it starts on', async () => {
+  await fc.assert(
     fc.property(
       delimiter,
       newline,
@@ -122,8 +122,8 @@ it('reads back every field that was written, on the line it starts on', () => {
   )
 })
 
-it('reads every amount and date as it was written', () => {
-  fc.assert(
+it('reads every amount and date as it was written', async () => {
+  await fc.assert(
     fc.property(
       fc.constantFrom<',' | '.'>(',', '.'),
       fc.constantFrom('', 'other', ' ', ' ', ' '),
@@ -185,7 +185,7 @@ const WINDOWS_1252 = [
   0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
 ]
 
-it('reads valid UTF-8 as UTF-8, and anything else as Windows-1252', () => {
+it('reads valid UTF-8 as UTF-8, and anything else as Windows-1252', async () => {
   let utf8 = new TextDecoder('utf-8', { fatal: true })
   let windows1252 = {
     decode: (bytes: Uint8Array) =>
@@ -194,7 +194,7 @@ it('reads valid UTF-8 as UTF-8, and anything else as Windows-1252', () => {
       ).join(''),
   }
 
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.oneof(
         fc.uint8Array({ maxLength: 50 }),
@@ -257,8 +257,8 @@ let words = fc
   .map((words) => words.join(' '))
 let iban = fc.stringMatching(/^BE\d{14}$/)
 
-it('guesses the columns that were written, whatever their order and language', () => {
-  fc.assert(
+it('guesses the columns that were written, whatever their order and language', async () => {
+  await fc.assert(
     fc.property(
       fc.record({
         delimiter,
@@ -405,7 +405,7 @@ function expectOwnError(read: () => unknown) {
   }
 }
 
-it('either parses random input or throws an error that says what it expected', () => {
+it('either parses random input or throws an error that says what it expected', async () => {
   let cell = fc.oneof(
     fc.string({ unit: 'grapheme', maxLength: 6 }),
     fc.constantFrom(
@@ -424,7 +424,7 @@ it('either parses random input or throws an error that says what it expected', (
       'Saldo'
     )
   )
-  fc.assert(
+  await fc.assert(
     fc.property(fc.array(cell, { maxLength: 40 }), (cells) => {
       let text = cells.join('')
       expectOwnError(() => parse(text, options))
@@ -433,9 +433,9 @@ it('either parses random input or throws an error that says what it expected', (
   )
 })
 
-it('either parses a valid file with one character changed or throws an error that says what it expected', () => {
+it('either parses a valid file with one character changed or throws an error that says what it expected', async () => {
   let valid = 'Datum;In;Out;Saldo\n01/02/2026;1,50;;10,00\n02/02/2026;;"-2,00";8,00\n'
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.nat({ max: valid.length - 1 }),
       fc.string({ unit: 'grapheme', minLength: 0, maxLength: 1 }),
@@ -458,8 +458,8 @@ let belgianIban = fc.nat({ max: 10 ** 10 - 1 }).map((value) => {
   return `BE${`${check}`.padStart(2, '0')}${bban}`
 })
 
-it('maps every row once, in order, to the statement of its account', () => {
-  fc.assert(
+it('maps every row once, in order, to the statement of its account', async () => {
+  await fc.assert(
     fc.property(
       fc.array(belgianIban, { minLength: 1, maxLength: 3 }),
       fc.array(fc.record({ account: fc.nat(), amount, spaced: fc.boolean() }), { maxLength: 20 }),
@@ -511,7 +511,7 @@ it('maps every row once, in order, to the statement of its account', () => {
   )
 })
 
-it('reads the decimal mark from the amounts, whatever the other columns hold', () => {
+it('reads the decimal mark from the amounts, whatever the other columns hold', async () => {
   // Numbers with points and commas, as references, account numbers and short dates have them
   let number = fc
     .tuple(
@@ -519,7 +519,7 @@ it('reads the decimal mark from the amounts, whatever the other columns hold', (
       fc.constantFrom('.', ',')
     )
     .map(([groups, mark]) => groups.join(mark))
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.constantFrom<',' | '.'>(',', '.'),
       fc.boolean(),
@@ -558,10 +558,10 @@ it('reads the decimal mark from the amounts, whatever the other columns hold', (
   )
 })
 
-it('guesses options that parse accepts, also when columns share a name', () => {
+it('guesses options that parse accepts, also when columns share a name', async () => {
   let names = ['Datum', 'Bedrag', 'Omschrijving', 'omschrijving', 'Naam', 'Saldo', '', 'Info']
   let cell = fc.constantFrom('13/01/2026', '-1,50', '2,00', 'Koffie', 'Jan Peeters', '')
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.array(fc.record({ name: fc.constantFrom(...names), padded: fc.boolean() }), {
         maxLength: 6,
@@ -594,8 +594,8 @@ it('guesses options that parse accepts, also when columns share a name', () => {
   )
 })
 
-it('finds the credit and debit columns that fill the other rows of each other', () => {
-  fc.assert(
+it('finds the credit and debit columns that fill the other rows of each other', async () => {
+  await fc.assert(
     fc.property(
       fc.array(fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }), {
         minLength: 2,
@@ -641,8 +641,8 @@ it('finds the credit and debit columns that fill the other rows of each other', 
   )
 })
 
-it('reads a credit as itself and a debit as negative, and zero as 0', () => {
-  fc.assert(
+it('reads a credit as itself and a debit as negative, and zero as 0', async () => {
+  await fc.assert(
     fc.property(
       fc.array(
         fc.record({
@@ -683,7 +683,7 @@ it('reads a credit as itself and a debit as negative, and zero as 0', () => {
   )
 })
 
-it('reads the same table with an optional column given as undefined or left out', () => {
+it('reads the same table with an optional column given as undefined or left out', async () => {
   let optional = [
     'value_date',
     'currency',
@@ -699,7 +699,7 @@ it('reads the same table with an optional column given as undefined or left out'
     'communication',
     'structured_communication',
   ] as const
-  fc.assert(
+  await fc.assert(
     fc.property(fc.subarray([...optional]), (undefinedColumns) => {
       let text = 'Datum;Bedrag;Info\n01/02/2026;1,50;Koffie\n'
       let given: Columns = { booking_date: 'Datum', amount: 'Bedrag', description: 'Info' }
@@ -723,8 +723,8 @@ let structured = fc.nat({ max: 10 ** 10 - 1 }).map((value) => {
   return ten + `${value % 97 || 97}`.padStart(2, '0')
 })
 
-it('reads a Belgian structured communication in free text only when written as one', () => {
-  fc.assert(
+it('reads a Belgian structured communication in free text only when written as one', async () => {
+  await fc.assert(
     fc.property(
       structured,
       fc.constantFrom('bare', 'slashes', '+++', '***'),
@@ -758,8 +758,8 @@ it('reads a Belgian structured communication in free text only when written as o
   )
 })
 
-it('maps any value in the column of structured communications, without throwing', () => {
-  fc.assert(
+it('maps any value in the column of structured communications, without throwing', async () => {
+  await fc.assert(
     fc.property(
       fc
         .string({ unit: 'grapheme', minLength: 1, maxLength: 30 })
@@ -781,8 +781,8 @@ it('maps any value in the column of structured communications, without throwing'
   )
 })
 
-it('never quotes a row of a file without a header in the error of guess', () => {
-  fc.assert(
+it('never quotes a row of a file without a header in the error of guess', async () => {
+  await fc.assert(
     fc.property(
       fc.array(fc.array(words, { minLength: 2, maxLength: 5 }), { minLength: 1, maxLength: 5 }),
       (rows) => {

@@ -381,8 +381,8 @@ let report = fc
     }
   })
 
-it('should parse everything that is in a report, exactly once', () => {
-  fc.assert(
+it('should parse everything that is in a report, exactly once', async () => {
+  await fc.assert(
     fc.property(report, fc.constantFrom('\n', '\r\n'), ({ lines, expected }, newline) => {
       expect(parse(lines.join(newline))).toEqual([expected])
     })
@@ -392,8 +392,8 @@ it('should parse everything that is in a report, exactly once', () => {
 // The totals count every entry, also the ones below the floor limit that aren't in the message. So
 // a total can't be less than the entries in the message, and only more by entries below the floor
 // limit.
-it('should throw when a total is less than the entries in the message', () => {
-  fc.assert(
+it('should throw when a total is less than the entries in the message', async () => {
+  await fc.assert(
     fc.property(
       report.filter(
         ({ expected }) => expected.debit_entries !== null || expected.credit_entries !== null
@@ -420,8 +420,8 @@ it('should throw when a total is less than the entries in the message', () => {
   )
 })
 
-it('should throw when the entries that are not in the message reach the floor limit', () => {
-  fc.assert(
+it('should throw when the entries that are not in the message reach the floor limit', async () => {
+  await fc.assert(
     fc.property(
       report.filter(({ expected }) => expected.debit_entries !== null),
       fc.integer({ min: 1, max: 5 }),
@@ -440,8 +440,8 @@ it('should throw when the entries that are not in the message reach the floor li
   )
 })
 
-it('should throw on a statement line below the floor limit of its side', () => {
-  fc.assert(
+it('should throw on a statement line below the floor limit of its side', async () => {
+  await fc.assert(
     fc.property(
       report.filter(({ expected }) => expected.transactions.length > 0),
       fc.nat(),
@@ -466,8 +466,8 @@ it('should throw on a statement line below the floor limit of its side', () => {
   )
 })
 
-it('should recognize every report', () => {
-  fc.assert(
+it('should recognize every report', async () => {
+  await fc.assert(
     fc.property(report, fc.constantFrom('\n', '\r\n'), ({ lines }, newline) => {
       expect(sniff(lines.join(newline))).toBe(true)
     })
@@ -475,8 +475,8 @@ it('should recognize every report', () => {
 })
 
 // A report has no balances, and its expected entries aren't booked
-it('should map every report to the shared shape', () => {
-  fc.assert(
+it('should map every report to the shared shape', async () => {
+  await fc.assert(
     fc.property(report, ({ lines, expected }) => {
       let [mapped] = toStatements(parse(lines.join('\n')))
       let { currency } = expected.floor_limits
@@ -501,16 +501,16 @@ it('should map every report to the shared shape', () => {
   )
 })
 
-it('should parse everything that is in a statement, exactly once', () => {
-  fc.assert(
+it('should parse everything that is in a statement, exactly once', async () => {
+  await fc.assert(
     fc.property(statement, fc.constantFrom('\n', '\r\n'), ({ lines, expected }, newline) => {
       expect(parse(lines.join(newline))).toEqual([expected])
     })
   )
 })
 
-it('should parse multiple messages the same way as parsing each message separately', () => {
-  fc.assert(
+it('should parse multiple messages the same way as parsing each message separately', async () => {
+  await fc.assert(
     fc.property(
       fc.array(fc.oneof(statement, report), { minLength: 1, maxLength: 4 }),
       fc.constantFrom('\n', '\r\n', '\n\n'),
@@ -535,8 +535,8 @@ function expectParsedOrPositionedError(contents: string) {
   }
 }
 
-it('should parse or throw a positioned error when a character changes', () => {
-  fc.assert(
+it('should parse or throw a positioned error when a character changes', async () => {
+  await fc.assert(
     fc.property(
       fc.oneof(statement, report),
       fc.nat(),
@@ -553,7 +553,7 @@ it('should parse or throw a positioned error when a character changes', () => {
   )
 })
 
-it('should parse or throw a positioned error on random input', () => {
+it('should parse or throw a positioned error on random input', async () => {
   let line = fc.oneof(
     fc.string({ maxLength: 20 }),
     fc
@@ -583,7 +583,7 @@ it('should parse or throw a positioned error on random input', () => {
     fc.constantFrom('-', '-}', '{4:', '{1:F01}{4:', '')
   )
 
-  fc.assert(
+  await fc.assert(
     fc.property(fc.array(line, { maxLength: 20 }), (lines) => {
       expectParsedOrPositionedError(lines.join('\n'))
     }),
@@ -591,8 +591,8 @@ it('should parse or throw a positioned error on random input', () => {
   )
 })
 
-it('should throw when a digit of an amount changes', () => {
-  fc.assert(
+it('should throw when a digit of an amount changes', async () => {
+  await fc.assert(
     fc.property(
       statement.filter(({ amounts }) => amounts.length > 0),
       fc.nat(),
@@ -613,16 +613,16 @@ it('should throw when a digit of an amount changes', () => {
   )
 })
 
-it('should recognize every statement', () => {
-  fc.assert(
+it('should recognize every statement', async () => {
+  await fc.assert(
     fc.property(statement, fc.constantFrom('\n', '\r\n'), ({ lines }, newline) => {
       expect(sniff(lines.join(newline))).toBe(true)
     })
   )
 })
 
-it('should map every statement to the shared shape', () => {
-  fc.assert(
+it('should map every statement to the shared shape', async () => {
+  await fc.assert(
     fc.property(statement, ({ lines, expected }) => {
       let [mapped] = toStatements(parse(lines.join('\n')))
       let { currency } = expected.opening_balance
@@ -687,8 +687,8 @@ let iban = fc
     return `${country}${check}${bban}`
   })
 
-it('should read the IBAN in the account identification, with or without the currency', () => {
-  fc.assert(
+it('should read the IBAN in the account identification, with or without the currency', async () => {
+  await fc.assert(
     fc.property(
       statement,
       iban,
@@ -707,8 +707,8 @@ it('should read the IBAN in the account identification, with or without the curr
   )
 })
 
-it('should read a file the same with a byte order mark in front of it', () => {
-  fc.assert(
+it('should read a file the same with a byte order mark in front of it', async () => {
+  await fc.assert(
     fc.property(statement, ({ lines }) => {
       let file = lines.join('\n')
 
@@ -719,8 +719,8 @@ it('should read a file the same with a byte order mark in front of it', () => {
 })
 
 // Field 25: option P has the identifier code on the next line, the field without an option has none
-it('should throw on an identifier code in the field without option P, or none with option P', () => {
-  fc.assert(
+it('should throw on an identifier code in the field without option P, or none with option P', async () => {
+  await fc.assert(
     fc.property(statement, ({ lines }) => {
       let at = lines.findIndex((line) => line.startsWith(':25'))
       let swapped = lines[at].startsWith(':25P:')
@@ -734,8 +734,8 @@ it('should throw on an identifier code in the field without option P, or none wi
 
 // Fields 20 and 21 must not start or end with a slash '/' and must not contain two consecutive
 // slashes '//'
-it('should throw on a reference with a slash at its start or end, or two in a row', () => {
-  fc.assert(
+it('should throw on a reference with a slash at its start or end, or two in a row', async () => {
+  await fc.assert(
     fc.property(
       statement,
       fc.constantFrom(':20:', ':21:'),
@@ -763,8 +763,8 @@ it('should throw on a reference with a slash at its start or end, or two in a ro
 })
 
 // Transaction type S: the identification code is the message type of a SWIFT message, 100 to 999
-it('should only read an S transaction type with a message type of 100 to 999', () => {
-  fc.assert(
+it('should only read an S transaction type with a message type of 100 to 999', async () => {
+  await fc.assert(
     fc.property(date, fc.stringMatching(/^[A-Z0-9]{3}$/), (value, code) => {
       let read = () =>
         parse(
@@ -791,8 +791,8 @@ it('should only read an S transaction type with a message type of 100 to 999', (
 // The entry date has no year, so it's the day in the year before, the same year or the year after
 // that's closest to the value date. One that's as close in two years, or further than half a year,
 // can't be told apart.
-it('should read the entry date as the closest day with that month and day', () => {
-  fc.assert(
+it('should read the entry date as the closest day with that month and day', async () => {
+  await fc.assert(
     fc.property(
       date,
       fc.integer({ min: 1, max: 12 }),
@@ -840,8 +840,8 @@ it('should read the entry date as the closest day with that month and day', () =
 
 // An error quotes what it couldn't read, but only its start, because a field can hold someone's
 // payments
-it('should quote at most 40 characters of a field in an error', () => {
-  fc.assert(
+it('should quote at most 40 characters of a field in an error', async () => {
+  await fc.assert(
     fc.property(
       fc.oneof(statement, report),
       fc.nat(),

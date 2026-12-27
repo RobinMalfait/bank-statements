@@ -36,8 +36,8 @@ function file(information: string[]) {
 let lines = (fields: typeof subfields extends fc.Arbitrary<infer T> ? T : never) =>
   fields.flatMap(({ code, lines: [first, rest] }) => [`^${code}${first}`, ...rest])
 
-it('should read every subfield exactly once, with its lines', () => {
-  fc.assert(
+it('should read every subfield exactly once, with its lines', async () => {
+  await fc.assert(
     fc.property(subfields, (fields) => {
       let [{ transactions }] = parse(file(lines(fields)))
 
@@ -53,8 +53,8 @@ it('should read every subfield exactly once, with its lines', () => {
 
 // A merchant could call itself `Promo ^32Someone`, which would set the counterparty if it started a
 // subfield
-it('should throw on a subfield inside a line', () => {
-  fc.assert(
+it('should throw on a subfield inside a line', async () => {
+  await fc.assert(
     fc.property(
       subfields,
       fc.nat(),
