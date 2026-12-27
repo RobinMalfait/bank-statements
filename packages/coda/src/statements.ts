@@ -99,6 +99,17 @@ function toTransaction(movement: Movement, currency: string): Transaction<Moveme
     }
   }
 
+  // A card payment or its refund (113) names no counterparty, but its terminal is the shop's. An ATM
+  // (transaction type 1) isn't the other side of a withdrawal, and a POS credit (114) is the shop's
+  // own sale, at its own terminal.
+  if (
+    communication.type === 'structured' &&
+    communication.code === 113 &&
+    communication.transaction_type !== 1
+  ) {
+    counterpartyName ||= communication.identification_terminal.name
+  }
+
   let account: Account | null = null
   if (counterparty.account.number !== '') {
     account = {
