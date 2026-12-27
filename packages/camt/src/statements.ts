@@ -407,6 +407,11 @@ function toCommunication(details: TransactionDetails | null): Communication | nu
         : { type: 'unknown', value: reference }
     }
     if (issuer !== null) return { type: 'structured', scheme: issuer, reference }
+
+    // Some Belgian banks leave out the issuer BBA. Unlike 12 digits in free text, this element only
+    // holds a creditor reference, so one that passes the Belgian check is read as Belgian.
+    let digits = parseStructuredCommunication(reference)
+    if (digits !== null) return { type: 'structured', scheme: 'BE', reference: digits }
     return { type: 'unknown', value: reference }
   }
 

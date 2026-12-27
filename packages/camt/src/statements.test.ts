@@ -458,6 +458,10 @@ describe('maps communications', () => {
     ['ISO', 'RF19 5390 0754 7034', { type: 'unknown', value: 'RF19 5390 0754 7034' }],
     ['KID', '1234567890', { type: 'structured', scheme: 'KID', reference: '1234567890' }],
     [null, 'INVOICE 12', { type: 'unknown', value: 'INVOICE 12' }],
+    // Without the issuer BBA, but only when the check digits are right
+    [null, '090933755493', { type: 'structured', scheme: 'BE', reference: '090933755493' }],
+    [null, '+++090/9337/55493+++', { type: 'structured', scheme: 'BE', reference: '090933755493' }],
+    [null, '090933755494', { type: 'unknown', value: '090933755494' }],
   ])('with the issuer %s and the reference %s', (issuer, reference, expected) => {
     expect(communication(issuer, reference)).toEqual(expected)
   })

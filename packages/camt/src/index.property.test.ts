@@ -95,7 +95,7 @@ let structuredCommunication = fc
   .stringMatching(/^[0-9]{10}$/)
   .map((digits) => `${digits}${`${Number(digits) % 97 || 97}`.padStart(2, '0')}`)
 let isStructuredCommunication = (value: string) =>
-  /^[0-9]{12}$/.test(value) && Number(value.slice(0, 10)) % 97 === Number(value.slice(10)) % 97
+  /^[0-9]{12}$/.test(value) && (Number(value.slice(0, 10)) % 97 || 97) === Number(value.slice(10))
 let digits = fc.stringMatching(/^[1-9][0-9]{0,8}$/)
 
 // ISODate, `YYYY-MM-DD`
@@ -202,7 +202,7 @@ function transaction(version: Version) {
           }),
           fc.record({
             code: fc.constant('SCOR'),
-            issuer: fc.constant('BBA'),
+            issuer: optional(fc.constant('BBA')),
             reference: structuredCommunication,
           }),
           fc.record({
@@ -762,6 +762,10 @@ function expectedCommunication(transaction: GeneratedTransaction['input']) {
       return isCreditorReference(reference)
         ? { type: 'structured', scheme: 'RF', reference }
         : { type: 'unknown', value: reference }
+    }
+    // Without an issuer, a reference that passes the Belgian check is Belgian
+    if (structured.issuer === null && isStructuredCommunication(reference)) {
+      return { type: 'structured', scheme: 'BE', reference }
     }
     return { type: 'unknown', value: reference }
   }
