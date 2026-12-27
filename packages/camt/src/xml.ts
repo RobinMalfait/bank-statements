@@ -9,7 +9,7 @@
 // Production numbers, such as `[40] STag`, refer to the XML specification, and `[NSC: …]` to the
 // namespace constraints.
 
-import { quote } from '@robinmalfait/bank-statement-core'
+import { ParseError, quote } from '@robinmalfait/bank-statement-core'
 
 const TAB = 0x09
 const LINE_BREAK = 0x0a
@@ -227,7 +227,10 @@ export function read(input: string): Tape {
         lineStart = j + 1
       }
     }
-    throw new Error(`${message} on line ${line}, column ${offset - lineStart + 1}`)
+    throw new ParseError(`${message} on line ${line}, column ${offset - lineStart + 1}`, {
+      type: 'line',
+      line,
+    })
   }
 
   function got(offset = i) {
@@ -914,4 +917,10 @@ function isNameChar(code: number) {
     (code >= 0x300 && code <= 0x36f) ||
     (code >= 0x203f && code <= 0x2040)
   )
+}
+
+// An element that doesn't follow the schema, with its path at the end of the message, as in
+// `Expected a Bal in Document/BkToCstmrStmt/Stmt[1]`
+export function elementError(message: string, path: string) {
+  return new ParseError(`${message} in ${path}`, { type: 'element', path })
 }

@@ -2,7 +2,7 @@
 // - NL: https://febelfin.be/media/pages/publicaties/2023/febelfin-standaarden-voor-online-bankieren/80b1b846f1-1764229574/standard-coda-nl_-2025.pdf
 // - EN: https://febelfin.be/media/pages/publicaties/2023/febelfin-standaarden-voor-online-bankieren/5d601609cd-1754302976/standard-coda-2.7-en.pdf
 
-import { isoDate, quote } from '@robinmalfait/bank-statement-core'
+import { isoDate, ParseError, quote } from '@robinmalfait/bank-statement-core'
 
 type Line = { line: string; lineNumber: number }
 
@@ -19,6 +19,8 @@ export interface Movement extends ReturnType<typeof parseMovement> {
 }
 
 export { toStatements } from './statements.ts'
+// So an app can tell a broken file from a bug with `instanceof`, without depending on core itself
+export { ParseError, type Location } from '@robinmalfait/bank-statement-core'
 
 // Whether the text looks like a CODA file, without parsing it. It starts with header record 0: `0`,
 // 4 zeros, the creation date (DDMMYY), the bank identification number and application code `05`.
@@ -57,13 +59,19 @@ export function parse(coda: string) {
 
     // What comes after position 128 isn't part of any zone, so it would be lost without an error
     if (line.length > 128 && line.slice(128).trim() !== '') {
-      throw new Error(`Expected at most 128 characters, got ${line.length} on line ${lineNumber}`)
+      throw new ParseError(
+        `Expected at most 128 characters, got ${line.length} on line ${lineNumber}`,
+        { type: 'line', line: lineNumber }
+      )
     }
 
     if (line[0] === '0') {
       statements.push([])
     } else if (statements.length === 0) {
-      throw new Error(`Expected a header record on line ${lineNumber}`)
+      throw new ParseError(`Expected a header record on line ${lineNumber}`, {
+        type: 'line',
+        line: lineNumber,
+      })
     }
 
     // Some tools strip trailing whitespace, but every record is 128 characters long
@@ -79,8 +87,9 @@ export function parse(coda: string) {
   // can't be checked: most files with a single statement end with code 1 as well.
   for (let i = 0; i < result.length - 1; i++) {
     if (result[i].trailer.multiple_file_code === 2) {
-      throw new Error(
-        `Expected the end of the file after the last file, got a header record on line ${statements[i + 1][0].lineNumber}`
+      throw new ParseError(
+        `Expected the end of the file after the last file, got a header record on line ${statements[i + 1][0].lineNumber}`,
+        { type: 'line', line: statements[i + 1][0].lineNumber }
       )
     }
   }
@@ -118,8 +127,9 @@ function parseStatement(records: Line[]) {
 
     // Both the sequence number and detail number must be the same
     if (line.slice(2, 10) !== records[position - 1].line.slice(2, 10)) {
-      throw new Error(
-        `Record ${type} on line ${records[position].lineNumber} does not belong to the previous record`
+      throw new ParseError(
+        `Record ${type} on line ${records[position].lineNumber} does not belong to the previous record`,
+        { type: 'line', line: records[position].lineNumber }
       )
     }
 
@@ -135,8 +145,9 @@ function parseStatement(records: Line[]) {
       let { line, lineNumber } = records[i]
       let expected = i < position ? '1' : '0'
       if (line[125] !== expected) {
-        throw new Error(
-          `Expected the next code to be ${expected}, got ${quote(line[125])} on line ${lineNumber}`
+        throw new ParseError(
+          `Expected the next code to be ${expected}, got ${quote(line[125])} on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
         )
       }
     }
@@ -149,7 +160,12 @@ function parseStatement(records: Line[]) {
     try {
       return parseRecord()
     } catch (error) {
-      throw new Error(`${(error as Error).message} on line ${lineNumber}`, { cause: error })
+      if (!(error instanceof ParseError)) throw error
+      throw new ParseError(
+        `${error.message} on line ${lineNumber}`,
+        { type: 'line', line: lineNumber },
+        { cause: error }
+      )
     }
   }
 
@@ -157,14 +173,20 @@ function parseStatement(records: Line[]) {
     let { line, lineNumber } = records[position]
 
     if (trailer !== null) {
-      throw new Error(`Unexpected record after the trailer record on line ${lineNumber}`)
+      throw new ParseError(`Unexpected record after the trailer record on line ${lineNumber}`, {
+        type: 'line',
+        line: lineNumber,
+      })
     }
 
     // Only movements, information records and free communications can be repeated
     let order = RECORD_ORDER[line[0]]
     let isRepeatable = line[0] === '2' || line[0] === '3' || line[0] === '4'
     if (order < previousOrder || (order === previousOrder && !isRepeatable)) {
-      throw new Error(`Duplicate or misplaced record on line ${lineNumber}`)
+      throw new ParseError(`Duplicate or misplaced record on line ${lineNumber}`, {
+        type: 'line',
+        line: lineNumber,
+      })
     }
     previousOrder = order
 
@@ -191,7 +213,10 @@ function parseStatement(records: Line[]) {
           details: [],
         }
         if (previous !== null && !isNext(previous, current)) {
-          throw new Error(`Duplicate or misplaced movement on line ${lineNumber}`)
+          throw new ParseError(`Duplicate or misplaced movement on line ${lineNumber}`, {
+            type: 'line',
+            line: lineNumber,
+          })
         }
 
         let parent = movements.at(-1)
@@ -223,8 +248,9 @@ function parseStatement(records: Line[]) {
         let [part2, part3] = takeParts('32', '33')
         let information = read(lineNumber, () => parseInformation(line, part2, part3))
         if (information.sequence !== current?.sequence) {
-          throw new Error(
-            `Information record on line ${lineNumber} does not belong to the previous movement`
+          throw new ParseError(
+            `Information record on line ${lineNumber} does not belong to the previous movement`,
+            { type: 'line', line: lineNumber }
           )
         }
         // The detail number goes up with every information record. Some banks give the first one the
@@ -234,7 +260,10 @@ function parseStatement(records: Line[]) {
           !isNext(last, information) &&
           !(last === current && information.detail_sequence === current.detail_sequence)
         ) {
-          throw new Error(`Duplicate or misplaced information record on line ${lineNumber}`)
+          throw new ParseError(`Duplicate or misplaced information record on line ${lineNumber}`, {
+            type: 'line',
+            line: lineNumber,
+          })
         }
         current.information.push(information)
         previous = information
@@ -249,7 +278,10 @@ function parseStatement(records: Line[]) {
           let { type, number, currency } = oldBalance.account
           let account = parseAccount(type, line.slice(4, 41))
           if (account.number !== number || account.currency !== currency) {
-            throw new Error(`Expected the same account as the old balance on line ${lineNumber}`)
+            throw new ParseError(
+              `Expected the same account as the old balance on line ${lineNumber}`,
+              { type: 'line', line: lineNumber }
+            )
           }
         }
         break
@@ -267,7 +299,10 @@ function parseStatement(records: Line[]) {
           let { line, lineNumber } = records[position]
           let next = read(lineNumber, () => parseFreeCommunication(line))
           if (!isNext(last, next)) {
-            throw new Error(`Duplicate or misplaced free communication on line ${lineNumber}`)
+            throw new ParseError(
+              `Duplicate or misplaced free communication on line ${lineNumber}`,
+              { type: 'line', line: lineNumber }
+            )
           }
           communication.text += next.text
           last = next
@@ -286,19 +321,37 @@ function parseStatement(records: Line[]) {
 
       default: {
         // Only the record identification, the line number already tells which record it is
-        throw new Error(`Unexpected record "${line.slice(0, 2)}" on line ${lineNumber}`)
+        throw new ParseError(`Unexpected record "${line.slice(0, 2)}" on line ${lineNumber}`, {
+          type: 'line',
+          line: lineNumber,
+        })
       }
     }
   }
 
   let firstLine = records[0].lineNumber
-  if (header === null) throw new Error(`Missing header record in statement on line ${firstLine}`)
-  if (oldBalance === null) throw new Error(`Missing old balance in statement on line ${firstLine}`)
+  if (header === null)
+    throw new ParseError(`Missing header record in statement on line ${firstLine}`, {
+      type: 'line',
+      line: firstLine,
+    })
+  if (oldBalance === null)
+    throw new ParseError(`Missing old balance in statement on line ${firstLine}`, {
+      type: 'line',
+      line: firstLine,
+    })
   // Only an empty file doesn't have a new balance
   if (newBalance === null && (movements.length > 0 || freeCommunications.length > 0)) {
-    throw new Error(`Missing new balance in statement on line ${firstLine}`)
+    throw new ParseError(`Missing new balance in statement on line ${firstLine}`, {
+      type: 'line',
+      line: firstLine,
+    })
   }
-  if (trailer === null) throw new Error(`Missing trailer record in statement on line ${firstLine}`)
+  if (trailer === null)
+    throw new ParseError(`Missing trailer record in statement on line ${firstLine}`, {
+      type: 'line',
+      line: firstLine,
+    })
 
   // The trailer and new balance tell whether the file is complete
   let numberOfRecords = 0
@@ -313,7 +366,10 @@ function parseStatement(records: Line[]) {
     ['total credit amount', credit, trailer.credit_amount],
   ] as const) {
     if (actual !== expected) {
-      throw new Error(`Expected the ${name} to be ${expected}, got ${actual} on line ${lastLine}`)
+      throw new ParseError(
+        `Expected the ${name} to be ${expected}, got ${actual} on line ${lastLine}`,
+        { type: 'line', line: lastLine }
+      )
     }
   }
 
@@ -327,11 +383,20 @@ function parseStatement(records: Line[]) {
   // Details aren't part of the totals or the balances, so without their total they would be movements
   // that aren't counted. Only a separate application has them, in a different file than the total.
   if (detailWithoutTotal !== null && !isSeparateApplication({ header, balance })) {
-    throw new Error(`Expected the total of the detail on line ${detailWithoutTotal}`)
+    throw new ParseError(`Expected the total of the detail on line ${detailWithoutTotal}`, {
+      type: 'line',
+      line: detailWithoutTotal,
+    })
   }
 
   let newBalanceLine = records.find(({ line }) => line[0] === '8')?.lineNumber ?? firstLine
-  read(newBalanceLine, () => checkBalance({ header, balance, movements }))
+  let mismatch = balanceMismatch({ header, balance, movements })
+  if (mismatch !== null) {
+    throw new ParseError(`${mismatch} on line ${newBalanceLine}`, {
+      type: 'line',
+      line: newBalanceLine,
+    })
+  }
 
   return {
     header,
@@ -355,20 +420,20 @@ function calculateTotals(movements: Movement[]) {
   return { debit, credit }
 }
 
-function checkBalance({
+function balanceMismatch({
   header,
   balance,
   movements,
-}: Pick<Statement, 'header' | 'balance' | 'movements'>) {
+}: Pick<Statement, 'header' | 'balance' | 'movements'>): string | null {
   // An empty file doesn't have a new balance
-  if (balance.new === null && movements.length === 0) return
-  if (isSeparateApplication({ header, balance })) return
+  if (balance.new === null && movements.length === 0) return null
+  if (isSeparateApplication({ header, balance })) return null
 
   let { debit, credit } = calculateTotals(movements)
   let expected = balance.old.balance + credit - debit
-  if (balance.new?.balance !== expected) {
-    throw new Error(`Expected the new balance to be ${expected}, got ${balance.new?.balance}`)
-  }
+  return balance.new?.balance === expected
+    ? null
+    : `Expected the new balance to be ${expected}, got ${balance.new?.balance}`
 }
 
 // Both balances are zero in a "separate application" (see 7.2.1), it only contains some movements
@@ -399,7 +464,7 @@ function parseHeader(line: string) {
     ['version code', line[127], '2'],
   ]) {
     if (actual !== expected)
-      throw new Error(`Expected the ${zone} to be ${expected}, got ${quote(actual)}`)
+      throw new ParseError(`Expected the ${zone} to be ${expected}, got ${quote(actual)}`, null)
   }
 
   let stream = new StringStream(line)
@@ -569,7 +634,7 @@ function parseAccount(structure: number, line: string) {
       }
 
     default:
-      throw new Error(`Unknown account structure: ${structure}`)
+      throw new ParseError(`Unknown account structure: ${structure}`, null)
   }
 }
 
@@ -817,7 +882,7 @@ function parseMultipleFileCode(code: string) {
     case '2':
       return 2 as const
     default:
-      throw new Error(`Unknown multiple file code: ${quote(code)}`)
+      throw new ParseError(`Unknown multiple file code: ${quote(code)}`, null)
   }
 }
 
@@ -1189,7 +1254,7 @@ function parseCommunicationDetail(line: string, type: string) {
     }
 
     default:
-      throw new Error(`Unknown communication type`)
+      throw new ParseError(`Unknown communication type`, null)
   }
 }
 
@@ -1939,12 +2004,12 @@ function parseCommunicationMovement(line: string, type: string) {
     }
 
     default:
-      throw new Error('Unknown movement communication type')
+      throw new ParseError('Unknown movement communication type', null)
   }
 }
 
 function parseDigits(input: string) {
-  if (!isDigits(input)) throw new Error(`Expected a number, got ${quote(input)}`)
+  if (!isDigits(input)) throw new ParseError(`Expected a number, got ${quote(input)}`, null)
   return input
 }
 
@@ -1968,7 +2033,7 @@ function parseSignedAmount(digits: string, sign: string) {
       return 0 - parseNumber(digits)
     }
     default: {
-      throw new Error(`Unknown sign: ${quote(sign)}`)
+      throw new ParseError(`Unknown sign: ${quote(sign)}`, null)
     }
   }
 }
@@ -2010,13 +2075,13 @@ function readDate(input: string) {
     time > 'T23:59' ||
     time.slice(4) > '59'
   ) {
-    throw new Error(`Expected a date, got ${quote(input)}`)
+    throw new ParseError(`Expected a date, got ${quote(input)}`, null)
   }
 
   try {
     return isoDate(Number(year), Number(month), Number(day)) + time
   } catch (error) {
-    throw new Error(`Expected a date, got ${quote(input)}`, { cause: error })
+    throw new ParseError(`Expected a date, got ${quote(input)}`, null, { cause: error })
   }
 }
 
@@ -2123,7 +2188,9 @@ function stringifyStatement(statement: Omit<Statement, 'trailer'>, isLast: boole
     throw new Error('Expected a new balance before the free communications')
   }
 
-  checkBalance(statement)
+  // A caller's mistake, so a plain `Error`, not the `ParseError` of a broken file
+  let mismatch = balanceMismatch(statement)
+  if (mismatch !== null) throw new Error(mismatch)
   let { debit, credit } = calculateTotals(movements)
 
   return [

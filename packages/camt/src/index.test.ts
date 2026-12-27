@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { growth } from '@robinmalfait/bank-statement-core/testing'
+import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
 import { describe, expect, it } from 'vitest'
-import { parse, sniff, type Message } from './index.ts'
+import { parse, ParseError, sniff, type Message } from './index.ts'
 
 function sample(name: string) {
   return readFileSync(new URL(`./samples/${name}`, import.meta.url), 'utf8')
@@ -232,18 +232,18 @@ describe('reads camt.052 reports', () => {
       .replaceAll('AddtlRptInf>', 'AddtlStmtInf>')
 
     expect(() => parse(statement)).toThrowError(
-      new Error('Expected a Bal in Document/BkToCstmrStmt/Stmt[1]')
+      parseError('Expected a Bal in Document/BkToCstmrStmt/Stmt[1]')
     )
   })
 
   it.each([
     [
       report.replace('camt.052.001.08', 'camt.053.001.08'),
-      'Expected a camt.052 message, got camt.053.001.08',
+      'Expected a camt.052 message, got camt.053.001.08 in Document',
     ],
     [
       report.replace('camt.052.001.08', 'camt.054.001.08'),
-      'Expected a camt.052 message, got camt.054.001.08',
+      'Expected a camt.052 message, got camt.054.001.08 in Document',
     ],
     [
       report.replaceAll('BkToCstmrAcctRpt>', 'BkToCstmrDbtCdtNtfctn>'),
@@ -255,7 +255,13 @@ describe('reads camt.052 reports', () => {
     ],
     [report.replace(/<Rpt>.*<\/Rpt>/s, ''), 'Expected a Rpt in Document/BkToCstmrAcctRpt'],
   ])('throws on %#', (xml, message) => {
-    expect(() => parse(xml)).toThrowError(new Error(message))
+    expect(() => parse(xml)).toThrowError(parseError(message))
+  })
+
+  it('points to the root element when it is not a Document', () => {
+    expect(() => parse(report.replaceAll('Document', 'Doc'))).toThrowError(
+      new ParseError('Expected a Document, got Doc in Doc', { type: 'element', path: 'Doc' })
+    )
   })
 })
 
@@ -810,7 +816,10 @@ describe('throws with the element', () => {
       ['<MsgId>MSG-1</MsgId>', '<MsgId>MSG-1</MsgId><MsgId>MSG-2</MsgId>'],
       'Expected one MsgId in Document/BkToCstmrStmt/GrpHdr',
     ],
-    [['camt.053.001.08', 'camt.052.001.08'], 'Expected a camt.053 message, got camt.052.001.08'],
+    [
+      ['camt.053.001.08', 'camt.052.001.08'],
+      'Expected a camt.053 message, got camt.052.001.08 in Document',
+    ],
 
     // `Date.UTC` reads the years 0 to 99 as 1900 to 1999, and xs:date has no year 0
     [
@@ -843,14 +852,14 @@ describe('throws with the element', () => {
       'Expected either a Pctg or an Othr in Document/BkToCstmrStmt/Stmt[1]/Ntry[1]/Intrst[1]/Rcrd[1]/Rate[1]/Tp',
     ],
   ])('%j', ([search, replace], message) => {
-    expect(() => parse(VERSION_08.replace(search, replace))).toThrowError(new Error(message))
+    expect(() => parse(VERSION_08.replace(search, replace))).toThrowError(parseError(message))
   })
 
   // Only the start of the zone, which can be a long text with someone's payments
   it('with the start of a long value', () => {
     let xml = VERSION_08.replace('12.50</Amt>', `12.50 ${'for rent '.repeat(1000)}</Amt>`)
     expect(() => parse(xml)).toThrowError(
-      new Error(
+      parseError(
         'Expected an amount, got "12.50 for rent for rent for rent for ren…" in Document/BkToCstmrStmt/Stmt[1]/Ntry[1]/Amt'
       )
     )
@@ -922,7 +931,7 @@ describe('checks the summary', () => {
       'Expected a sum of 12.500, got 12.490 in Document/BkToCstmrStmt/Stmt[1]/TxsSummry/TtlNtriesPerBkTxCd[1]/DbtNtries/Sum',
     ],
   ])('%s', (totals, message) => {
-    expect(() => parse(summary(totals))).toThrowError(new Error(message))
+    expect(() => parse(summary(totals))).toThrowError(parseError(message))
   })
 
   // Version 02 writes the net amount with a sign when it has no credit debit indicator

@@ -6,9 +6,11 @@
 // - ING Format Description Structured MT940 & MT942 (Version 4), v6.0: Message Header and Footer,
 //   page 12, for the blocks around the message, which the Message Reference Guide doesn't describe.
 
-import { isoDate, quote } from '@robinmalfait/bank-statement-core'
+import { isoDate, ParseError, quote } from '@robinmalfait/bank-statement-core'
 
 export { sniff, toStatements } from './statements.ts'
+// So an app can tell a broken file from a bug with `instanceof`, without depending on core itself
+export { ParseError, type Location } from '@robinmalfait/bank-statement-core'
 
 export type Message = ReturnType<typeof parseMessage>
 export type Statement = Extract<Message, { type: 'statement' }>
@@ -71,7 +73,10 @@ function splitMessages(mt940: string) {
     // message doesn't belong to a field, and bunq writes them after `:86:`.
     let first = line.charCodeAt(0)
     if (current !== null && emptyLine !== null && first !== COLON && first !== HYPHEN) {
-      throw new Error(`Unexpected empty line on line ${emptyLine}`)
+      throw new ParseError(`Unexpected empty line on line ${emptyLine}`, {
+        type: 'line',
+        line: emptyLine,
+      })
     }
     emptyLine = null
 
@@ -87,7 +92,10 @@ function splitMessages(mt940: string) {
               let name = BLOCKS[id]
               header ??= {}
               if (header[name] !== undefined) {
-                throw new Error(`Duplicate block {${id}: on line ${lineNumber}`)
+                throw new ParseError(`Duplicate block {${id}: on line ${lineNumber}`, {
+                  type: 'line',
+                  line: lineNumber,
+                })
               }
               header[name] = content
               break
@@ -111,7 +119,10 @@ function splitMessages(mt940: string) {
             case '5': {
               let previous = messages.at(-1)?.envelope
               if (!previous || previous.trailer !== null || header !== null) {
-                throw new Error(`Unexpected trailer block on line ${lineNumber}`)
+                throw new ParseError(`Unexpected trailer block on line ${lineNumber}`, {
+                  type: 'line',
+                  line: lineNumber,
+                })
               }
               previous.trailer = content
               break
@@ -122,10 +133,16 @@ function splitMessages(mt940: string) {
       }
 
       if (header !== null) {
-        throw new Error(`Expected the text block {4:, got ${quote(line)} on line ${lineNumber}`)
+        throw new ParseError(
+          `Expected the text block {4:, got ${quote(line)} on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
+        )
       }
       if (!line.startsWith(':20:')) {
-        throw new Error(`Expected a transaction reference number (:20:) on line ${lineNumber}`)
+        throw new ParseError(
+          `Expected a transaction reference number (:20:) on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
+        )
       }
       current = { envelope: null, fields: [], lineNumber }
     }
@@ -134,12 +151,16 @@ function splitMessages(mt940: string) {
     if (line.charCodeAt(0) === HYPHEN) {
       let closing = current.envelope === null ? '-' : '-}'
       if (current.envelope === null ? line !== '-' : !line.startsWith('-}')) {
-        throw new Error(
-          `Expected "${closing}" to end the message, got ${quote(line)} on line ${lineNumber}`
+        throw new ParseError(
+          `Expected "${closing}" to end the message, got ${quote(line)} on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
         )
       }
       if (current.fields.length === 0) {
-        throw new Error(`Expected a transaction reference number (:20:) on line ${lineNumber}`)
+        throw new ParseError(
+          `Expected a transaction reference number (:20:) on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
+        )
       }
       messages.push(current)
       current = null
@@ -149,7 +170,10 @@ function splitMessages(mt940: string) {
       if (rest !== '') {
         for (let [id, content] of parseBlocks(rest, lineNumber)) {
           if (id !== '5' || messages.at(-1)!.envelope!.trailer !== null) {
-            throw new Error(`Unexpected block {${id}: on line ${lineNumber}`)
+            throw new ParseError(`Unexpected block {${id}: on line ${lineNumber}`, {
+              type: 'line',
+              line: lineNumber,
+            })
           }
           messages.at(-1)!.envelope!.trailer = content
         }
@@ -167,13 +191,19 @@ function splitMessages(mt940: string) {
       let digits = cursor.take(2, 2, isDigit)
       let option = cursor.take(0, 1, isUppercase)
       if (digits === null || !cursor.skip(COLON)) {
-        throw new Error(`Expected a field tag, got ${quote(line)} on line ${lineNumber}`)
+        throw new ParseError(`Expected a field tag, got ${quote(line)} on line ${lineNumber}`, {
+          type: 'line',
+          line: lineNumber,
+        })
       }
 
       let tag = digits + option
       let content = cursor.rest()
       if (tag === '20' && current.fields.length > 0) {
-        throw new Error(`Expected "-" to end the message, got ":20:" on line ${lineNumber}`)
+        throw new ParseError(`Expected "-" to end the message, got ":20:" on line ${lineNumber}`, {
+          type: 'line',
+          line: lineNumber,
+        })
       }
       current.fields.push({ tag, lines: [content], lineNumber })
       continue
@@ -181,18 +211,23 @@ function splitMessages(mt940: string) {
 
     let field = current.fields.at(-1)
     if (field === undefined) {
-      throw new Error(`Expected a transaction reference number (:20:) on line ${lineNumber}`)
+      throw new ParseError(`Expected a transaction reference number (:20:) on line ${lineNumber}`, {
+        type: 'line',
+        line: lineNumber,
+      })
     }
     field.lines.push(line)
   }
 
   if (current !== null) {
     let closing = current.envelope === null ? '-' : '-}'
-    throw new Error(
-      `Expected "${closing}" to end the message that starts on line ${current.lineNumber}`
+    throw new ParseError(
+      `Expected "${closing}" to end the message that starts on line ${current.lineNumber}`,
+      { type: 'line', line: current.lineNumber }
     )
   }
-  if (header !== null) throw new Error(`Expected the text block {4: at the end of the file`)
+  if (header !== null)
+    throw new ParseError(`Expected the text block {4: at the end of the file`, null)
 
   return messages
 }
@@ -215,13 +250,17 @@ function parseBlocks(line: string, lineNumber: number) {
       !(code >= ONE && code <= FIVE) ||
       line.charCodeAt(position + 2) !== COLON
     ) {
-      throw new Error(`Expected a block, got ${quote(line.slice(position))} on line ${lineNumber}`)
+      throw new ParseError(
+        `Expected a block, got ${quote(line.slice(position))} on line ${lineNumber}`,
+        { type: 'line', line: lineNumber }
+      )
     }
 
     if (id === '4') {
       if (position + 3 !== line.length) {
-        throw new Error(
-          `Expected the text block to start on the next line, got ${quote(line)} on line ${lineNumber}`
+        throw new ParseError(
+          `Expected the text block to start on the next line, got ${quote(line)} on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
         )
       }
       blocks.push([id, ''])
@@ -235,7 +274,11 @@ function parseBlocks(line: string, lineNumber: number) {
       if (code === OPEN_CURLY) depth++
       else if (code === CLOSE_CURLY && --depth === 0) break
     }
-    if (depth !== 0) throw new Error(`Expected the end of block {${id}: on line ${lineNumber}`)
+    if (depth !== 0)
+      throw new ParseError(`Expected the end of block {${id}: on line ${lineNumber}`, {
+        type: 'line',
+        line: lineNumber,
+      })
 
     blocks.push([id as '1' | '2' | '3' | '5', line.slice(position + 3, end)])
     position = end + 1
@@ -260,11 +303,15 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
 
     let expected = tags.map((tag) => `:${tag}:`).join(' or ')
     let actual = fields[position]
-    throw new Error(
-      actual === undefined
-        ? `Expected ${name} (${expected}) in the message that starts on line ${lineNumber}`
-        : `Expected ${name} (${expected}), got :${actual.tag}: on line ${actual.lineNumber}`
-    )
+    throw actual === undefined
+      ? new ParseError(
+          `Expected ${name} (${expected}) in the message that starts on line ${lineNumber}`,
+          { type: 'line', line: lineNumber }
+        )
+      : new ParseError(
+          `Expected ${name} (${expected}), got :${actual.tag}: on line ${actual.lineNumber}`,
+          { type: 'line', line: actual.lineNumber }
+        )
   }
 
   // The fields 20, 21, 25a and 28C are the same in an MT 940 and an MT 942, and so are the fields 61
@@ -306,8 +353,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
 
       // The funds code is the 3rd character of the currency code
       if (line.funds_code !== null && line.funds_code !== currency[2]) {
-        throw new Error(
-          `Expected the funds code ${currency[2]} of ${currency}, got ${line.funds_code} on line ${field.lineNumber}`
+        throw new ParseError(
+          `Expected the funds code ${currency[2]} of ${currency}, got ${line.funds_code} on line ${field.lineNumber}`,
+          { type: 'line', line: field.lineNumber }
         )
       }
 
@@ -327,7 +375,10 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
 
     let unexpected = fields[position]
     if (unexpected !== undefined) {
-      throw new Error(`Unexpected field :${unexpected.tag}: on line ${unexpected.lineNumber}`)
+      throw new ParseError(
+        `Unexpected field :${unexpected.tag}: on line ${unexpected.lineNumber}`,
+        { type: 'line', line: unexpected.lineNumber }
+      )
     }
     return information
   }
@@ -360,8 +411,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
   function balance(field: Field) {
     let balance = read(field, parseBalance)
     if (balance.currency !== currency) {
-      throw new Error(
-        `Expected the currency ${currency}, got ${balance.currency} on line ${field.lineNumber}`
+      throw new ParseError(
+        `Expected the currency ${currency}, got ${balance.currency} on line ${field.lineNumber}`,
+        { type: 'line', line: field.lineNumber }
       )
     }
     return balance
@@ -394,14 +446,16 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
   for (let { amount } of transactions) {
     expected += amount
     if (!Number.isSafeInteger(expected)) {
-      throw new Error(
-        `Expected the statement lines to add up to a smaller amount in the message that starts on line ${lineNumber}`
+      throw new ParseError(
+        `Expected the statement lines to add up to a smaller amount in the message that starts on line ${lineNumber}`,
+        { type: 'line', line: lineNumber }
       )
     }
   }
   if (closingBalance.amount !== expected) {
-    throw new Error(
-      `Expected the closing balance to be ${expected}, got ${closingBalance.amount} on line ${closing.lineNumber}`
+    throw new ParseError(
+      `Expected the closing balance to be ${expected}, got ${closingBalance.amount} on line ${closing.lineNumber}`,
+      { type: 'line', line: closing.lineNumber }
     )
   }
 
@@ -432,15 +486,17 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
     let second = take('34F')
     let credit = second && read(second, parseFloorLimit)
     if (credit === null ? debit.mark !== null : debit.mark !== 'D') {
-      throw new Error(
+      throw new ParseError(
         credit === null
           ? `Expected a floor limit without a debit/credit mark, got ${quote(first.lines[0])} on line ${first.lineNumber}`
-          : `Expected a debit floor limit (D), got ${quote(first.lines[0])} on line ${first.lineNumber}`
+          : `Expected a debit floor limit (D), got ${quote(first.lines[0])} on line ${first.lineNumber}`,
+        { type: 'line', line: first.lineNumber }
       )
     }
     if (second !== null && credit!.mark !== 'C') {
-      throw new Error(
-        `Expected a credit floor limit (C), got ${quote(second.lines[0])} on line ${second.lineNumber}`
+      throw new ParseError(
+        `Expected a credit floor limit (C), got ${quote(second.lines[0])} on line ${second.lineNumber}`,
+        { type: 'line', line: second.lineNumber }
       )
     }
 
@@ -449,8 +505,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
     let { currency } = debit
     function sameCurrency(field: Field, value: { currency: string }) {
       if (value.currency !== currency) {
-        throw new Error(
-          `Expected the currency ${currency}, got ${value.currency} on line ${field.lineNumber}`
+        throw new ParseError(
+          `Expected the currency ${currency}, got ${value.currency} on line ${field.lineNumber}`,
+          { type: 'line', line: field.lineNumber }
         )
       }
     }
@@ -472,8 +529,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
     for (let [i, { mark, amount }] of transactions.entries()) {
       let limit = isDebitEntry(mark) ? floorLimits.debit : floorLimits.credit
       if (Math.abs(amount) < limit) {
-        throw new Error(
-          `Expected an amount of at least the floor limit of ${limit}, got ${Math.abs(amount)} on line ${lineNumbers[i]}`
+        throw new ParseError(
+          `Expected an amount of at least the floor limit of ${limit}, got ${Math.abs(amount)} on line ${lineNumbers[i]}`,
+          { type: 'line', line: lineNumbers[i] }
         )
       }
     }
@@ -511,8 +569,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
         count += 1
         sum += Math.abs(amount)
         if (!Number.isSafeInteger(sum)) {
-          throw new Error(
-            `Expected the statement lines to add up to a smaller amount in the message that starts on line ${lineNumber}`
+          throw new ParseError(
+            `Expected the statement lines to add up to a smaller amount in the message that starts on line ${lineNumber}`,
+            { type: 'line', line: lineNumber }
           )
         }
       }
@@ -520,8 +579,9 @@ function parseMessage({ fields, envelope, lineNumber }: RawMessage) {
       let missing = entries!.count - count
       let rest = entries!.amount - sum
       if (missing < 0 || rest < 0 || (missing === 0 ? rest !== 0 : rest >= missing * limit)) {
-        throw new Error(
-          `Expected the ${debits ? 'debit' : 'credit'} entries in the message, and the ones below the floor limit of ${limit}, to make ${entries!.count} entries of ${entries!.amount}, got ${count} of ${sum} in the message on line ${field.lineNumber}`
+        throw new ParseError(
+          `Expected the ${debits ? 'debit' : 'credit'} entries in the message, and the ones below the floor limit of ${limit}, to make ${entries!.count} entries of ${entries!.amount}, got ${count} of ${sum} in the message on line ${field.lineNumber}`,
+          { type: 'line', line: field.lineNumber }
         )
       }
     }
@@ -561,7 +621,12 @@ function read<T>(field: Field, parseField: (lines: string[]) => T) {
   try {
     return parseField(field.lines)
   } catch (error) {
-    throw new Error(`${(error as Error).message} on line ${field.lineNumber}`, { cause: error })
+    if (!(error instanceof ParseError)) throw error
+    throw new ParseError(
+      `${error.message} on line ${field.lineNumber}`,
+      { type: 'line', line: field.lineNumber },
+      { cause: error }
+    )
   }
 }
 
@@ -574,10 +639,10 @@ function read<T>(field: Field, parseField: (lines: string[]) => T) {
 // the rest of the message reads.
 function text(lines: string[], maxLines = 1) {
   if (lines.length > maxLines) {
-    throw new Error(`Expected at most ${maxLines} line(s), got ${lines.length}`)
+    throw new ParseError(`Expected at most ${maxLines} line(s), got ${lines.length}`, null)
   }
   let value = lines.length === 1 ? lines[0] : lines.join('\n')
-  if (value.trim() === '') throw new Error(`Expected a value, got ${quote(value)}`)
+  if (value.trim() === '') throw new ParseError(`Expected a value, got ${quote(value)}`, null)
   return value
 }
 
@@ -586,8 +651,9 @@ function text(lines: string[], maxLines = 1) {
 function reference(lines: string[]) {
   let value = text(lines)
   if (value.startsWith('/') || value.endsWith('/') || value.includes('//')) {
-    throw new Error(
-      `Expected a reference without a slash at its start or end, or "//", got ${quote(value)}`
+    throw new ParseError(
+      `Expected a reference without a slash at its start or end, or "//", got ${quote(value)}`,
+      null
     )
   }
   return value
@@ -608,7 +674,10 @@ function parseAccount(lines: string[], tag: string) {
     (cursor.done || cursor.take(3, 3, isAlphanumeric) !== null) &&
     cursor.done
   if (lines.length !== 2 || !isBic) {
-    throw new Error(`Expected an account and identifier code, got ${quote(lines.join('\n'))}`)
+    throw new ParseError(
+      `Expected an account and identifier code, got ${quote(lines.join('\n'))}`,
+      null
+    )
   }
   return { identification: text([identification]), identifier_code: identifierCode }
 }
@@ -618,7 +687,7 @@ function parseStatementNumber(lines: string[]) {
   let statement = cursor.take(1, 5, isDigit)
   let sequence = cursor.skip(SLASH) ? cursor.take(1, 5, isDigit) : undefined
   if (statement === null || sequence === null || !cursor.done) {
-    throw new Error(`Expected a statement number, got ${quote(lines[0])}`)
+    throw new ParseError(`Expected a statement number, got ${quote(lines[0])}`, null)
   }
 
   return {
@@ -639,7 +708,7 @@ function parseBalance(lines: string[]) {
   let date = cursor.take(6, 6, isDigit)
   let currency = cursor.take(3, 3, isUppercase)
   if (mark === null || date === null || currency === null) {
-    throw new Error(`Expected a balance, got ${quote(value)}`)
+    throw new ParseError(`Expected a balance, got ${quote(value)}`, null)
   }
   let amount = cursor.rest()
   return {
@@ -664,7 +733,7 @@ function parseBalance(lines: string[]) {
 // (Supplementary Details)
 function parseStatementLine<Mark extends string>(lines: string[], marks: readonly Mark[]) {
   if (lines.length > 2) {
-    throw new Error(`Expected at most 2 lines, got ${lines.length}`)
+    throw new ParseError(`Expected at most 2 lines, got ${lines.length}`, null)
   }
 
   let [line, supplementaryDetails = null] = lines
@@ -685,17 +754,20 @@ function parseStatementLine<Mark extends string>(lines: string[], marks: readonl
     type === null ||
     code === null
   ) {
-    throw new Error(`Expected a statement line, got ${quote(line)}`)
+    throw new ParseError(`Expected a statement line, got ${quote(line)}`, null)
   }
 
   // Transaction Type S: the remaining characters must be in the range 100-999
   if (type === 'S' && !(consistsOf(code, isDigit) && code >= '100')) {
-    throw new Error(`Expected the message type of a SWIFT transfer, got ${quote(type + code)}`)
+    throw new ParseError(
+      `Expected the message type of a SWIFT transfer, got ${quote(type + code)}`,
+      null
+    )
   }
 
   let mark = prefix + debitOrCredit
   if (!marks.includes(mark as Mark)) {
-    throw new Error(`Expected one of the marks ${marks.join(', ')}, got ${quote(mark)}`)
+    throw new ParseError(`Expected one of the marks ${marks.join(', ')}, got ${quote(mark)}`, null)
   }
   let references = cursor.rest()
   let separator = references.indexOf('//')
@@ -749,7 +821,7 @@ function parseFloorLimit(lines: string[]) {
   let currency = cursor.take(3, 3, isUppercase)
   let mark = cursor.take(0, 1, isDebitOrCredit)
   if (currency === null || mark === null) {
-    throw new Error(`Expected a floor limit, got ${quote(value)}`)
+    throw new ParseError(`Expected a floor limit, got ${quote(value)}`, null)
   }
   return { currency, mark: (mark || null) as 'D' | 'C' | null, amount: parseAmount(cursor.rest()) }
 }
@@ -780,7 +852,7 @@ function parseDateTime(lines: string[]) {
     offset.slice(0, 2) > '13' ||
     offset.slice(2) > '59'
   ) {
-    throw new Error(`Expected a date, time and offset, got ${quote(value)}`)
+    throw new ParseError(`Expected a date, time and offset, got ${quote(value)}`, null)
   }
   return `${parseDate(date)}T${time.slice(0, 2)}:${time.slice(2)}${sign}${offset.slice(0, 2)}:${offset.slice(2)}`
 }
@@ -792,7 +864,7 @@ function parseEntries(lines: string[]) {
   let count = cursor.take(1, 5, isDigit)
   let currency = cursor.take(3, 3, isUppercase)
   if (count === null || currency === null) {
-    throw new Error(`Expected a number and sum of entries, got ${quote(value)}`)
+    throw new ParseError(`Expected a number and sum of entries, got ${quote(value)}`, null)
   }
   return {
     count: Number(count),
@@ -813,12 +885,12 @@ function parseAmount(input: string) {
   for (let i = 0; valid && i < input.length; i++) {
     valid = i === comma || isDigit(input.charCodeAt(i))
   }
-  if (!valid) throw new Error(`Expected an amount, got ${quote(input)}`)
+  if (!valid) throw new ParseError(`Expected an amount, got ${quote(input)}`, null)
 
   // No currency has more than 3 decimals in ISO 4217. Zeros after them don't change the amount.
   for (let i = comma + 4; i < input.length; i++) {
     if (input.charCodeAt(i) !== ZERO) {
-      throw new Error(`Expected at most 3 decimals, got ${quote(input)}`)
+      throw new ParseError(`Expected at most 3 decimals, got ${quote(input)}`, null)
     }
   }
 
@@ -828,7 +900,7 @@ function parseAmount(input: string) {
     amount = amount * 10 + (i < input.length ? input.charCodeAt(i) - ZERO : 0)
   }
   if (!Number.isSafeInteger(amount)) {
-    throw new Error(`Expected a smaller amount, got ${quote(input)}`)
+    throw new ParseError(`Expected a smaller amount, got ${quote(input)}`, null)
   }
   return amount
 }
@@ -841,7 +913,7 @@ function parseDate(input: string) {
   try {
     return isoDate(2000 + twoDigits(input, 0), twoDigits(input, 2), twoDigits(input, 4))
   } catch {
-    throw new Error(`Expected a date, got ${quote(input)}`)
+    throw new ParseError(`Expected a date, got ${quote(input)}`, null)
   }
 }
 
@@ -876,8 +948,9 @@ function parseEntryDate(input: string, valueDate: string) {
     }
   }
   if (distance > HALF_A_YEAR || tie) {
-    throw new Error(
-      `Expected an entry date within half a year of ${valueDate}, got ${quote(input)}`
+    throw new ParseError(
+      `Expected an entry date within half a year of ${valueDate}, got ${quote(input)}`,
+      null
     )
   }
   return isoDate(closest, month, day)

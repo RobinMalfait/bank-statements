@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ```
 
 - Depend on `@robinmalfait/bank-statement-core`
+- `parse` throws a `ParseError` for a file it can't read, with the line in its `location`. The package exports `ParseError`
 - `parse` is about 1.4 times as fast, because it reads the file one line at a time and reads each date once
 - The type of amount of a coupon (011) is its code, `amount_type`, with its description in `amount_type_description`, so `stringify` writes back a code other than 1 or 2 instead of `0`
 

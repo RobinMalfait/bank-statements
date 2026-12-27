@@ -4,6 +4,7 @@ import {
   normalizeIban,
   type Account,
   type Communication,
+  ParseError,
   type Statement,
   type Transaction as SharedTransaction,
 } from '@robinmalfait/bank-statement-core'
@@ -42,14 +43,16 @@ export function toStatements(
   for (let row of table.transactions) {
     let number = row.account ?? options.account
     if (number === undefined) {
-      throw new Error(
-        `Expected an account number on line ${row.line}, in an account column or the account option`
+      throw new ParseError(
+        `Expected an account number on line ${row.line}, in an account column or the account option`,
+        { type: 'line', line: row.line }
       )
     }
     let currency = row.currency ?? options.currency
     if (currency === undefined) {
-      throw new Error(
-        `Expected a currency on line ${row.line}, in a currency column or the currency option`
+      throw new ParseError(
+        `Expected a currency on line ${row.line}, in a currency column or the currency option`,
+        { type: 'line', line: row.line }
       )
     }
 

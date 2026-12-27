@@ -2,6 +2,7 @@ import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 import { parseWithSaxes } from './reference-parser.ts'
 import { element, parse, stringify, text, type Element, type Node } from './xml.ts'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
 
 // Names from the ranges of `[4] NameStartChar` and `[4a] NameChar`, without colons. Names that
 // start with "xml" are reserved.
@@ -318,7 +319,7 @@ it('reads elements nested up to 256 deep, and refuses deeper ones', async () => 
           let column =
             declarations.slice(0, 256).reduce((total, it) => total + it.length + 3, 0) + 1
           expect(() => parse(xml)).toThrowError(
-            new Error(
+            parseError(
               `Expected at most 256 nested elements, got another on line 1, column ${column}`
             )
           )

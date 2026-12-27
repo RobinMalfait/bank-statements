@@ -1,3 +1,5 @@
+import { ParseError, type Location } from './error.ts'
+
 // How many times longer `run` takes on an input 4 times as large: about 4 when it reads in linear
 // time, about 16 when it's quadratic. Tests compare this instead of milliseconds, because a slow or
 // busy machine makes both sizes slower, while it makes a fixed limit fail.
@@ -34,4 +36,20 @@ function timePerRun(run: () => void) {
     elapsed = performance.now() - start
   } while (elapsed < 50)
   return elapsed / runs
+}
+
+// The error a parser throws for `message`, with the location it names: its last `on line 3`, or else
+// its `line 3`, or an element at its end such as `in Document/BkToCstmrStmt/Stmt[1]`. The last,
+// because a quoted value comes before it and could say `on line` too. Read with a regular
+// expression, written apart from the parsers, so a test that compares errors also compares where
+// they point.
+export function parseError(message: string) {
+  let element = / in (Document(\/[A-Za-z0-9[\]]+)*)$/.exec(message)
+  let line = /.* on line (\d+)/s.exec(message) ?? / line (\d+)/.exec(message)
+  let location: Location | null = element
+    ? { type: 'element', path: element[1] }
+    : line
+      ? { type: 'line', line: Number(line[1]) }
+      : null
+  return new ParseError(message, location)
 }

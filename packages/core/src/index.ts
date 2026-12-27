@@ -1,5 +1,6 @@
 export { parseDecimalAmount } from './amount.ts'
 export { isoDate, parseDate, type DateFormat } from './date.ts'
+export { ParseError, type Location } from './error.ts'
 export { isValidCreditorReference, isValidIban, normalizeIban } from './iban.ts'
 export { quote } from './quote.ts'
 export type {

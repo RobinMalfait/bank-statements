@@ -1,3 +1,4 @@
+import { ParseError } from './error.ts'
 import {
   COMMA,
   DASH,
@@ -58,11 +59,11 @@ export function parseDecimalAmount(value: string, { decimal }: { decimal: ',' | 
       separator = char
       groupLength = 0
     } else {
-      throw new Error(`Expected an amount, got ${quote(value)}`)
+      throw new ParseError(`Expected an amount, got ${quote(value)}`, null)
     }
   }
   if (wholeDigits === 0 || (separator !== 0 && groupLength !== 3)) {
-    throw new Error(`Expected an amount, got ${quote(value)}`)
+    throw new ParseError(`Expected an amount, got ${quote(value)}`, null)
   }
 
   let thousandths = 0
@@ -70,24 +71,27 @@ export function parseDecimalAmount(value: string, { decimal }: { decimal: ',' | 
     let decimals = 0
     for (i++; i < input.length; i++) {
       char = input.charCodeAt(i)
-      if (!isDigit(char)) throw new Error(`Expected an amount, got ${quote(value)}`)
+      if (!isDigit(char)) throw new ParseError(`Expected an amount, got ${quote(value)}`, null)
 
       // Zeros after the 3rd decimal change nothing, e.g. CAMT allows 5 decimals
       if (decimals === 3) {
         if (char !== ZERO) {
-          throw new Error(`Expected an amount with at most 3 decimals, got ${quote(value)}`)
+          throw new ParseError(
+            `Expected an amount with at most 3 decimals, got ${quote(value)}`,
+            null
+          )
         }
       } else {
         thousandths += (char - ZERO) * DECIMAL_PLACES[decimals]
         decimals++
       }
     }
-    if (decimals === 0) throw new Error(`Expected an amount, got ${quote(value)}`)
+    if (decimals === 0) throw new ParseError(`Expected an amount, got ${quote(value)}`, null)
   }
 
   let amount = whole * 1000 + thousandths
   if (!Number.isSafeInteger(amount))
-    throw new Error(`Expected a smaller amount, got ${quote(value)}`)
+    throw new ParseError(`Expected a smaller amount, got ${quote(value)}`, null)
 
   // Not `-amount`, because that results in `-0` when there is no amount
   return negative ? 0 - amount : amount
