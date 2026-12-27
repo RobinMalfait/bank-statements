@@ -5,7 +5,8 @@ import { parse, toStatements } from './mt940.ts'
 // A card payment in another currency, in the layout of bunq's export, with the original amount and
 // the rate on the last line of `:86:`. The expected amounts come from the generated digits.
 let payment = fc.record({
-  mark: fc.constantFrom('C', 'D'),
+  // RC is the reversal of a credit, so a debit, and RD the reversal of a debit
+  mark: fc.constantFrom('C', 'D', 'RC', 'RD'),
   euros: fc.nat({ max: 999_999 }),
   cents: fc.nat({ max: 99 }),
   original: fc.record({
@@ -16,6 +17,10 @@ let payment = fc.record({
   rate: fc.stringMatching(/^[1-9]\d{0,2}\.\d{1,5}$/),
 })
 
+function isDebit(mark: string) {
+  return mark === 'D' || mark === 'RC'
+}
+
 function file({
   mark,
   euros,
@@ -24,7 +29,7 @@ function file({
   rate,
 }: typeof payment extends fc.Arbitrary<infer T> ? T : never) {
   let amount = euros * 100 + cents
-  let closing = 100_000_000 + (mark === 'C' ? amount : -amount)
+  let closing = 100_000_000 + (isDebit(mark) ? -amount : amount)
   let money = (hundredths: number) =>
     `${Math.trunc(hundredths / 100)},${`${hundredths % 100}`.padStart(2, '0')}`
   return [
@@ -43,8 +48,8 @@ function file({
   ].join('\n')
 }
 
-it('should give the original amount the sign of the transaction, in another currency only', () => {
-  fc.assert(
+it('should give the original amount the sign of the transaction, in another currency only', async () => {
+  await fc.assert(
     fc.property(payment, (input) => {
       let [statement] = parse(file(input))
       let [{ transactions }] = toStatements([statement])
@@ -61,7 +66,7 @@ it('should give the original amount the sign of the transaction, in another curr
         currency === 'EUR'
           ? null
           : {
-              amount: input.mark === 'D' ? 0 - thousandths : thousandths,
+              amount: isDebit(input.mark) ? 0 - thousandths : thousandths,
               currency,
               rate: Number(input.rate),
             }
@@ -70,12 +75,26 @@ it('should give the original amount the sign of the transaction, in another curr
       if (thousandths === 0 && currency !== 'EUR') {
         expect(Object.is(transactions[0].instructed_amount!.amount, 0)).toBe(true)
       }
-    })
+    }),
+    {
+      // A debit of 0.00 has no sign, so only its mark says the original amount is a debit
+      examples: [
+        [
+          {
+            mark: 'D',
+            euros: 0,
+            cents: 0,
+            original: { units: 0, decimals: '3', currency: 'USD' },
+            rate: '1.0',
+          },
+        ],
+      ],
+    }
   )
 })
 
-it('should throw on an original amount that is not a safe integer in thousandths', () => {
-  fc.assert(
+it('should throw on an original amount that is not a safe integer in thousandths', async () => {
+  await fc.assert(
     fc.property(
       payment,
       fc.bigInt({ min: 9_007_199_254_741n, max: 10n ** 20n }),

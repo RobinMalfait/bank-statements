@@ -81,7 +81,7 @@ export function toStatements(statements: ReturnType<typeof parse>) {
     statement.account = { number, iban: number, bic: bank.bic[0], currency }
 
     for (let transaction of statement.transactions) {
-      let { counterparty, remittance_information, instructed_amount } = transaction.source
+      let { mark, counterparty, remittance_information, instructed_amount } = transaction.source
       transaction.counterparty.name = counterparty.name
       transaction.counterparty.account =
         counterparty.account === null ? null : toAccount(counterparty.account)
@@ -90,13 +90,14 @@ export function toStatements(statements: ReturnType<typeof parse>) {
           ? null
           : { type: 'unstructured', value: remittance_information }
       // bunq writes the original amount without a sign, the shared one has the sign of the
-      // transaction
+      // transaction. Its mark says which, because a debit of 0.00 has no sign. A reversal of a credit
+      // (RC) is a debit.
+      let debit = mark === 'D' || mark === 'RC'
       transaction.instructed_amount =
         instructed_amount === null || instructed_amount.currency === currency
           ? null
           : {
-              amount:
-                transaction.amount < 0 ? 0 - instructed_amount.amount : instructed_amount.amount,
+              amount: debit ? 0 - instructed_amount.amount : instructed_amount.amount,
               currency: instructed_amount.currency,
               rate: instructed_amount.rate,
             }
