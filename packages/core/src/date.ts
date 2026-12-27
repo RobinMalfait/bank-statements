@@ -49,6 +49,9 @@ export type DateFormat = {
 
 // Exports write the day and the month with or without a leading zero, e.g. KBC writes `3/01/2026`
 //
+// A year at the end can have 2 digits, as in `5/01/26`. A year at the start can't, or `13/01/26`
+// would read as the 26th of January 2013 too.
+//
 // E.g.: `parseDate('3/01/2026', { order: 'DMY', separator: '/' })` is `'2026-01-03'`
 export function parseDate(value: string, { order, separator }: DateFormat) {
   let input = value.trim()
@@ -73,13 +76,15 @@ export function parseDate(value: string, { order, separator }: DateFormat) {
   let day = order.indexOf('D')
   let month = order.indexOf('M')
   let year = order.indexOf('Y')
+  let shortYear = year === 2 && lengths[year] === 2
+  if (shortYear) fields[year] += CENTURY
   if (
     field !== 2 ||
     lengths[day] < 1 ||
     lengths[day] > 2 ||
     lengths[month] < 1 ||
     lengths[month] > 2 ||
-    lengths[year] !== 4 ||
+    (lengths[year] !== 4 && !shortYear) ||
     !exists(fields[year], fields[month], fields[day])
   ) {
     throw new Error(`Expected a date like ${example(order, separator)}, got ${quote(value)}`)
@@ -87,6 +92,10 @@ export function parseDate(value: string, { order, separator }: DateFormat) {
 
   return format(fields[year], fields[month], fields[day])
 }
+
+// A date has no century for a 2-digit year. The clock can't decide it either, or the same file would
+// read differently in another century. CODA and MT940 read theirs as 20YY as well.
+const CENTURY = 2000
 
 function example(order: DateFormat['order'], separator: DateFormat['separator']) {
   let fields = { D: 'DD', M: 'MM', Y: 'YYYY' }

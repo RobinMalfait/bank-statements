@@ -8,6 +8,7 @@ import { parseStructuredCommunication } from '@robinmalfait/bank-statement-core/
 
 parseDecimalAmount('-1.234,56', { decimal: ',' }) // -1234560, in thousandths
 parseDate('3/01/2026', { order: 'DMY', separator: '/' }) // '2026-01-03'
+parseDate('3/01/26', { order: 'DMY', separator: '/' }) // '2026-01-03', a year at the end can have 2 digits
 isValidIban('BE68539007547034') // true
 parseStructuredCommunication('+++111/0509/40656+++') // '111050940656'
 ```
