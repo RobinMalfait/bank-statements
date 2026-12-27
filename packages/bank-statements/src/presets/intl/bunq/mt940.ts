@@ -63,13 +63,21 @@ export function parse(contents: string) {
         null
       )
     }
+    // The balances are in the currency of the account
+    let balance = statement.opening_balance.currency
+    if (balance !== currency) {
+      throw new ParseError(
+        `Expected the balances in ${currency}, the currency of the account, got ${balance} in ${where}`,
+        null
+      )
+    }
 
     return update(statement, {
       account: update(statement.account, { number, currency }),
       transactions: statement.transactions.map((transaction, j) =>
         update(
           transaction,
-          parseInformation(transaction.information, `transaction ${j + 1} of ${where}`)
+          parseInformation(transaction.information, currency, `transaction ${j + 1} of ${where}`)
         )
       ),
     })
@@ -128,7 +136,7 @@ function toAccount(number: string): Account {
 //
 // /NAME/Shopify* 123456789/REMI/Shopify* 123456789 Dublin, IE
 // 17.98 USD, 1 USD = 0.98109 EUR
-function parseInformation(information: string | null, where: string) {
+function parseInformation(information: string | null, currency: string, where: string) {
   let fail = () =>
     new ParseError(`Expected /NAME/…/REMI/…, got ${quote(information ?? '')} in ${where}`, null)
 
@@ -147,7 +155,7 @@ function parseInformation(information: string | null, where: string) {
   let name = value.slice(6, remi)
   let remittance = value.slice(remi + 6)
   let lastLine = remittance.lastIndexOf('\n') + 1
-  let original = parseOriginalAmount(remittance.slice(lastLine), where)
+  let original = parseOriginalAmount(remittance.slice(lastLine), currency, where)
   if (original !== null) remittance = remittance.slice(0, Math.max(lastLine - 1, 0))
 
   return {
@@ -164,8 +172,9 @@ function parseInformation(information: string | null, where: string) {
   }
 }
 
-// `17.98 USD, 1 USD = 0.98109 EUR`, or `null` when the line is something else
-function parseOriginalAmount(line: string, where: string) {
+// `17.98 USD, 1 USD = 0.98109 EUR`, or `null` when the line is something else. The rate converts to
+// the currency of the account.
+function parseOriginalAmount(line: string, account: string, where: string) {
   let [amount, currency, one, again, equals, rate, target, ...rest] = line.split(' ')
   let digits = splitDecimal(amount, '.')
   let rateDigits = rate === undefined ? null : splitDecimal(rate, '.')
@@ -183,6 +192,11 @@ function parseOriginalAmount(line: string, where: string) {
     rest.length > 0
   ) {
     return null
+  }
+
+  // A rate in another currency would convert the amount to something other than the transaction's
+  if (target !== account || !Number.isFinite(Number(rate))) {
+    throw new ParseError(`Expected a rate to ${account}, got ${quote(line)} in ${where}`, null)
   }
 
   let thousandths

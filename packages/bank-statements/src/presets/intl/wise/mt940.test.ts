@@ -79,6 +79,13 @@ describe('Wise MT940 (unverified)', () => {
     )
   })
 
+  it('should throw on an exchange rate too large to be a number', () => {
+    let information = `/EXCH/1${'0'.repeat(400)},0/`
+    expect(() => parse(file.replace('/EXCH/43,5034/', information))).toThrow(
+      'Expected /EXCH/…/, got "/EXCH/1000000000000000000000000000000000…" in transaction 2 of statement 1'
+    )
+  })
+
   it('should map to the shared statements, with the Wise ids as the bank references', () => {
     let [statement] = toStatements(parse(file))
 

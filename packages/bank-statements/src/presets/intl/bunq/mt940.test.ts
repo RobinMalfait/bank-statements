@@ -140,6 +140,32 @@ describe('bunq MT940 (unverified)', () => {
     )
   })
 
+  it('should throw on balances in another currency than the account', () => {
+    let usd = file
+      .replace(':60F:C250101EUR', ':60F:C250101USD')
+      .replace(':62F:C250331EUR', ':62F:C250331USD')
+    expect(() => parse(usd)).toThrow(
+      'Expected the balances in EUR, the currency of the account, got USD in statement 1'
+    )
+  })
+
+  it.each([
+    [
+      'a rate to another currency',
+      '17.98 USD, 1 USD = 0.98109 GBP',
+      '"17.98 USD, 1 USD = 0.98109 GBP"',
+    ],
+    [
+      'a rate too large to be a number',
+      `17.98 USD, 1 USD = 1${'0'.repeat(400)}.0 EUR`,
+      '"17.98 USD, 1 USD = 100000000000000000000…"',
+    ],
+  ])('should throw on %s', (_, line, quoted) => {
+    expect(() => parse(file.replace('17.98 USD, 1 USD = 0.98109 EUR', line))).toThrow(
+      `Expected a rate to EUR, got ${quoted} in transaction 4 of statement 1`
+    )
+  })
+
   it('should throw on an account with a currency in lowercase', () => {
     expect(() => parse(file.replace('NL86BUNQ2000000001 EUR', 'NL86BUNQ2000000001 eur'))).toThrow(
       'Expected an IBAN and a currency, got "NL86BUNQ2000000001 eur" in statement 1'
