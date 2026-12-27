@@ -1,6 +1,6 @@
 # CSV parser
 
-Not published yet. Reads the CSV exports of bank statements, with the columns given or guessed.
+Reads the CSV exports of bank statements, with the columns given or guessed.
 
 ```ts
 import { guess, parse } from '@robinmalfait/csv-parser'
@@ -18,7 +18,7 @@ transactions[0].booking_date // '2026-01-14'
 `parse` takes the bytes of a file or its text. Bytes are read as UTF-8 when they're valid UTF-8, and
 as Windows-1252 otherwise, which older Belgian exports use. A byte order mark is left out.
 
-The file is read as [RFC 4180](./resources/rfc4180.txt) describes it, with any of
+The file is read as [RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt) describes it, with any of
 `;`, `,`, tab or `|` as delimiter, and lines ending in CRLF, LF or a CR alone, as KBC exports them.
 A file whose first line ends with a CR alone has to end every line that way. The header is the
 first row that has every column `columns` names, so the lines some banks write above it end up in
@@ -107,7 +107,7 @@ such as `Debit/Credit`. It checks those in the first 200 rows, which it reads. A
 
 ## Specification
 
-[RFC 4180](./resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),
+[RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),
 whose distribution is unlimited. It describes CSV with a comma and CRLF. Bank exports also use `;`,
 tab or `|`, and LF or CR, which the parser reads the same way. Banks don't publish the columns of
 their exports, so those are in the presets of `@robinmalfait/bank-statements`, each with where its

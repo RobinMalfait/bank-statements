@@ -1,6 +1,6 @@
 # MT940 parser
 
-Not published yet. Parses bank statements in the SWIFT [MT 940 Customer Statement Message](https://www2.swift.com/knowledgecentre/publications/us9m_20240719/2.0?topic=mt940.htm) format, as banks export them in `.sta`, `.940`, `.mt940` or `.txt` files, and intraday reports in the [MT 942 Interim Transaction Report](https://www2.swift.com/knowledgecentre/publications/us9m_20240719/2.0?topic=mt942.htm) format, in `.942` or `.mt942` files or as the `text/plain` answer of a PSD2 API.
+Parses bank statements in the SWIFT [MT 940 Customer Statement Message](https://www2.swift.com/knowledgecentre/publications/us9m_20240719/2.0?topic=mt940.htm) format, as banks export them in `.sta`, `.940`, `.mt940` or `.txt` files, and intraday reports in the [MT 942 Interim Transaction Report](https://www2.swift.com/knowledgecentre/publications/us9m_20240719/2.0?topic=mt942.htm) format, in `.942` or `.mt942` files or as the `text/plain` answer of a PSD2 API.
 
 ```ts
 import { parse } from '@robinmalfait/mt940-parser'
@@ -30,11 +30,11 @@ A statement line can also be an expected credit (`EC`) or debit (`ED`). Reversal
 
 ### Information to the account owner
 
-Banks use `:86:` in their own way: some write free text, others code words such as `/NAME/…/REMI/…` or subfields such as `?20…?32…`. The parser keeps its lines as they are, without the spaces at their end, joined with `\n`, and doesn't guess which layout it is. Presets for specific banks in [`@robinmalfait/bank-statements`](../bank-statements) read them.
+Banks use `:86:` in their own way: some write free text, others code words such as `/NAME/…/REMI/…` or subfields such as `?20…?32…`. The parser keeps its lines as they are, without the spaces at their end, joined with `\n`, and doesn't guess which layout it is. Presets for specific banks in [`@robinmalfait/bank-statements`](https://github.com/RobinMalfait/bank-statements/tree/main/packages/bank-statements) read them.
 
 ### Shared statements
 
-`toStatements` maps the parsed statements to the `Statement` and `Transaction` types that every parser in this repository shares, from [`@robinmalfait/bank-statement-core`](../core). What it doesn't map stays in `source`. `sniff` says whether a text looks like MT940 or MT942: a line that starts with `:20:` and, after it, one that starts with `:60F:` or `:60M:`, or `:34F:` for an MT942, in the first 4 KB.
+`toStatements` maps the parsed statements to the `Statement` and `Transaction` types that every parser in this repository shares, from [`@robinmalfait/bank-statement-core`](https://github.com/RobinMalfait/bank-statements/tree/main/packages/core). What it doesn't map stays in `source`. `sniff` says whether a text looks like MT940 or MT942: a line that starts with `:20:` and, after it, one that starts with `:60F:` or `:60M:`, or `:34F:` for an MT942, in the first 4 KB.
 
 ```ts
 import { parse, sniff, toStatements } from '@robinmalfait/mt940-parser'
@@ -46,7 +46,7 @@ if (sniff(contents)) {
 }
 ```
 
-Core's README lists [where each field comes from](../core/README.md#where-each-field-comes-from).
+Core's README lists [where each field comes from](https://github.com/RobinMalfait/bank-statements/blob/main/packages/core/README.md#where-each-field-comes-from).
 
 Each message is one statement, also when it's one page of a statement in several messages: its balances are then the intermediate balances of that page. Field 86 has no layout of its own, so the counterparty is only filled in by the presets of the banks that structure it.
 
@@ -78,7 +78,7 @@ The code cites these documents next to the fields it reads. They're linked rathe
 - **ING, Swift MT940 & MT942 reporting formats in InsideBusiness Payments** ([assets.ing.com](https://assets.ing.com/m/5f4411ca5643dd0d/original/MT940-MT942-Format-description-for-IBP.pdf)): the field examples the tests use, and the MT942 example in `src/samples/ing-mt942.sta`, with the `:13D:` the description says ING writes and the `:90D:` and `:90C:` of the format description above.
 - **National Bank of Canada, Electronic statements in SWIFT format** ([nbc.ca](https://www.nbc.ca/content/dam/bnc/outils-apps/entreprises/guides/user-guide-mt940-mt101.pdf)): more examples the tests use.
 
-bunq, Wise and Revolut publish no description of their MT940 exports. Their presets in [`@robinmalfait/bank-statements`](../bank-statements/src/presets/intl) describe what is known about each layout and where it comes from.
+bunq, Wise and Revolut publish no description of their MT940 exports. Their presets in [`@robinmalfait/bank-statements`](https://github.com/RobinMalfait/bank-statements/tree/main/packages/bank-statements/src/presets/intl) describe what is known about each layout and where it comes from.
 
 ## Development
 

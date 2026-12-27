@@ -1,6 +1,6 @@
 # CAMT parser
 
-Not released yet. This package parses ISO 20022 bank-to-customer statements, camt.053, and account
+This package parses ISO 20022 bank-to-customer statements, camt.053, and account
 reports, camt.052, into the fields their specification has.
 
 ```ts
