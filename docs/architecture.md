@@ -7,8 +7,8 @@ packages/camt             @robinmalfait/camt-parser: ISO 20022 CAMT statements a
 packages/csv              @robinmalfait/csv-parser: CSV exports, with the columns given or guessed
 packages/mt940            @robinmalfait/mt940-parser: SWIFT MT940 statements and MT942 interim
                           reports
-packages/bank-statements  @robinmalfait/bank-statements: the presets for now, and later everything
-                          in one package that reads any export
+packages/bank-statements  @robinmalfait/bank-statements: everything in one package: the presets,
+                          every parser, and `read`, which reads any export
 packages/core             @robinmalfait/bank-statement-core: the shared types and helpers
 scripts/inspect.ts        pnpm inspect: detects the format and the preset of real files
 ```
@@ -22,16 +22,15 @@ belong elsewhere.
 ## Packages depend in one direction
 
 `core` depends on nothing. A format parser depends on `core` only. `bank-statements` depends on the
-format parsers and `core`, for now only on `csv-parser` and `mt940-parser` because only those have
-presets. So a parser can be used on its own, and installing `@robinmalfait/coda-parser` doesn't pull
-in CAMT.
+format parsers and `core`. So a parser can be used on its own, and installing
+`@robinmalfait/coda-parser` doesn't pull in CAMT.
 
-Planned, not built yet: `bank-statements` becomes the one package to install for everything. It
-re-exports every parser, such as `import { coda, camt } from '@robinmalfait/bank-statements'`, and
-the core types, and has a `read` that detects the format of a file. It depends on the other packages
-instead of bundling their code, so an app that also installs `coda-parser` gets one copy of it.
-`read` takes the formats to try as an option, all of them by default, so a bundler leaves out the
-parsers an app doesn't pass. Today the package only exports `presets`.
+`bank-statements` is the one package to install for everything. It re-exports every parser, such as
+`import { coda, camt } from '@robinmalfait/bank-statements'`, and the core types, and has `read`,
+which detects the format and the bank of a file. It depends on the other packages instead of
+bundling their code, so an app that also installs `coda-parser` gets one copy of it. `read` tries
+every format, so an app that uses it ships every parser. An option that takes the formats to try,
+so a bundler leaves out the others, waits until an app needs a smaller bundle.
 
 The packages have no runtime dependencies outside this repository. CAMT's XML is read with a small
 reader of our own in `packages/camt/src/xml.ts`, because the parsers can't rely on the browser's
@@ -47,13 +46,14 @@ Node, Bun and Deno has, to unpack it.
   live in `packages/bank-statements/src/presets/<country>/<bank>/`, such as `be/kbc/`, grouped by
   country because ING Belgium and ING Netherlands export different files. Banks that serve many
   countries, like Revolut and Wise, go in `intl/`. A CSV preset is data, a `Preset` with the header
-  and the options for `csv-parser`. An MT940 preset is code, a `parse` and `toStatements` that wrap
-  the MT940 parser's, and isn't exported from the package yet.
+  and the options for `csv-parser`. An MT940 preset is code, an `MT940Preset` with a `parse` and
+  `toStatements` that wrap the MT940 parser's.
 - **Detection** works out the format and the bank of a file, parses it with the best match, and says
   how sure it is: `verified` when the balances add up in one currency, or when the totals of an MT942
   report, which has no balances, count every entry in it, `likely` when a preset matched without
-  balances to check, and `guess` when it inferred the columns of an unknown CSV. It lives in
-  `scripts/inspect.ts` until `read` exists, which will also work out the container and the encoding.
+  balances to check, and `guess` when it inferred the columns of an unknown CSV. It's `read` in
+  `bank-statements`, which also works out the encoding. Working out the container, such as a ZIP or
+  an XLSX file, comes with reading those.
 
 ## Shared types keep everything
 
@@ -141,9 +141,9 @@ tests in `scripts/`.
 
 `pnpm inspect` in the root detects the format and the preset of real files, and shows the parser's
 own result next to the shared statements, or with `--sniff` only the format, the accounts and
-how many statements and transactions there are. Until `read` exists, the script detects the format
-itself, with each parser's `sniff` and with the CSV and MT940 presets and `guess`. The
-`pnpm inspect` of `camt`, `csv` and `mt940` runs the same script with `--format`. `coda` has its
+how many statements and transactions there are. It detects them with `read`, and says in words why
+`read` picked them. The `pnpm inspect` of `camt`, `csv` and `mt940` runs the same script with
+`--format`. `coda` has its
 own `scripts/inspect.ts`, which shows what the CODA parser read as a tree.
 
 A package's `tsconfig.build.json` only has the `ESNext` lib and no `types`, so the published code

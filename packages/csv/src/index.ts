@@ -6,7 +6,7 @@ import {
 } from '@robinmalfait/bank-statement-core'
 import { parseCurrency, RowReader, toText, type Row } from './read.ts'
 
-export { guess } from './guess.ts'
+export { guess, type Guess } from './guess.ts'
 export { decode } from './read.ts'
 export { toStatements, type StatementOptions } from './statements.ts'
 // So an app can tell a broken file from a bug with `instanceof`, without depending on core itself

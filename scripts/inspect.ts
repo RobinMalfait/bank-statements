@@ -7,55 +7,25 @@
 // pnpm inspect <files…> --currency EUR       The currency, for CSV exports without a currency column
 // pnpm inspect <files…> --sniff              Only the format, the accounts and how many statements there are
 // pnpm inspect <files…> --json               Show the result as JSON
-//
-// `read` in bank-statements doesn't exist yet, so this detects the format itself, the way the
-// architecture describes detection.
 
 import { readFileSync } from 'fs'
 import path from 'path'
 import { parseArgs, stripVTControlCharacters, styleText } from 'util'
-import { presets, type Preset } from '../packages/bank-statements/src/index.ts'
+import {
+  presets,
+  read,
+  type Balance,
+  type Communication,
+  type Detection,
+  type Problem,
+  type Statement,
+  type Transaction,
+} from '../packages/bank-statements/src/index.ts'
 import { matchesFilename } from '../packages/bank-statements/src/presets/filename.ts'
-import * as bunq from '../packages/bank-statements/src/presets/intl/bunq/mt940.ts'
-import * as revolut from '../packages/bank-statements/src/presets/intl/revolut/mt940.ts'
-import * as wise from '../packages/bank-statements/src/presets/intl/wise/mt940.ts'
-import * as camt from '../packages/camt/src/index.ts'
-import * as coda from '../packages/coda/src/index.ts'
-import type { Balance, Communication, Statement, Transaction } from '../packages/core/src/index.ts'
-import * as csv from '../packages/csv/src/index.ts'
-import * as mt940 from '../packages/mt940/src/index.ts'
+import type * as mt940 from '../packages/mt940/src/index.ts'
 
 const FORMATS = ['coda', 'camt', 'mt940', 'csv'] as const
 type Format = (typeof FORMATS)[number]
-
-const CSV_PRESETS: Preset[] = Object.values(presets.be).map((bank) => bank.csv)
-
-// How far down a CSV preset's header can be. Belfius writes 12 lines of filters above it.
-const HEADER_LINES = 50
-
-const MT940_PRESETS = [
-  mt940Preset('intl/bunq/mt940', bunq),
-  mt940Preset('intl/revolut/mt940', revolut),
-  mt940Preset('intl/wise/mt940', wise),
-]
-
-function mt940Preset<T>(
-  id: string,
-  preset: {
-    bank: { name: string; bic: string[] }
-    parse: (text: string) => T
-    toStatements: (parsed: T) => Statement[]
-  }
-) {
-  return {
-    id,
-    bank: preset.bank,
-    read(text: string) {
-      let parsed = preset.parse(text)
-      return { parsed, statements: preset.toStatements(parsed) }
-    },
-  }
-}
 
 type Result = {
   format: Format
@@ -98,7 +68,10 @@ if (positionals.length === 0 || (format !== undefined && !FORMATS.includes(forma
   process.exit(1)
 }
 
-let ids = [...CSV_PRESETS, ...MT940_PRESETS].map((preset) => preset.id)
+let ids = [
+  ...Object.values(presets.be).map((bank) => bank.csv.id),
+  ...Object.values(presets.intl).map((bank) => bank.mt940.id),
+]
 if (values.preset !== undefined && !ids.includes(values.preset)) {
   console.error(`Unknown preset "${values.preset}", expected one of: ${ids.join(', ')}`)
   process.exit(1)
@@ -110,7 +83,7 @@ for (let file of positionals) {
   try {
     // pnpm runs scripts from the root of the package, `INIT_CWD` is where the command was executed
     let bytes = readFileSync(path.resolve(process.env.INIT_CWD ?? '.', file))
-    results.push({ file, ...detect(path.basename(file), decode(bytes)) })
+    results.push({ file, ...detect(path.basename(file), bytes) })
   } catch (error) {
     process.exitCode = 1
     console.error(
@@ -141,13 +114,6 @@ if (values.json) {
   }
 }
 
-// XML can be UTF-16, which its byte order mark says. The other formats are UTF-8 or Windows-1252.
-function decode(bytes: Uint8Array) {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
-  return csv.decode(bytes)
-}
-
 // Text from the file is shown with its control characters escaped, so a description can't clear the
 // terminal or style what comes after it, as `\x1b[2J` would
 function escape<T>(value: T): T {
@@ -164,99 +130,100 @@ function escape<T>(value: T): T {
   return value
 }
 
-function detect(name: string, text: string): Result {
-  let mt940Preset = MT940_PRESETS.find(({ id }) => id === values.preset)
-  if (mt940Preset) return readMT940(text, mt940Preset)
-  let csvPreset = CSV_PRESETS.find(({ id }) => id === values.preset)
-  if (csvPreset) return readCsv(name, text, csvPreset)
-
-  // A forced format throws its own error
-  if (format === 'mt940') return readMT940(text, undefined)
-  if (format === 'coda') return readCoda(text)
-  if (format === 'camt') return readCamt(text)
-  if (format === 'csv') return readCsv(name, text, undefined)
-
-  if (mt940.sniff(text)) return readMT940(text, undefined)
-  if (coda.sniff(text)) return readCoda(text)
-  if (camt.sniff(text)) return readCamt(text)
-
-  try {
-    return readCsv(name, text, undefined)
-  } catch (error) {
-    throw new Error(
-      [
-        'Not a format that can be read:',
-        'mt940: no :20: line followed by a :60F:, :60M: or :34F: line',
-        'coda: no header record 0 on the first line',
-        'camt: no Document with a BkToCstmrStmt or BkToCstmrAcctRpt element',
-        `csv: ${message(error)}`,
-      ].join('\n')
-    )
-  }
-}
-
-function readCoda(text: string): Result {
-  let parsed = coda.parse(text)
-  let statements = coda.toStatements(parsed)
+function detect(name: string, bytes: Uint8Array): Result {
+  let detection = read(bytes, {
+    name,
+    format,
+    preset: values.preset,
+    account: values.account,
+    currency: values.currency,
+  })
   return {
-    format: 'coda',
-    preset: null,
-    ...checked(statements, 'likely', ['sniff found CODA']),
-    parsed,
-    statements,
+    format: detection.format,
+    preset: detection.preset && { id: detection.preset.id, bank: detection.preset.bank.name },
+    confidence: detection.confidence,
+    reasons: reasons(name, detection),
+    problems: detection.problems.map(problem),
+    parsed: detection.parsed,
+    statements: detection.statements ?? missing(detection),
   }
 }
 
-function readCamt(text: string): Result {
-  let parsed = camt.parse(text)
-  let statements = camt.toStatements(parsed)
-  let found = parsed.type === 'statement' ? 'a camt.053 statement' : 'a camt.052 report'
-  return {
-    format: 'camt',
-    preset: null,
-    ...checked(statements, 'likely', [`sniff found ${found}`]),
-    parsed,
-    statements,
-  }
+// A CSV export without an account or currency column has no statements until the option gives it
+function missing(detection: Detection) {
+  let needs = detection.format === 'csv' ? detection.needs : []
+  return `no ${needs.join(' or ')} column, pass ${needs.map((option) => `--${option}`).join(' and ')}`
 }
 
-function readMT940(text: string, forced: (typeof MT940_PRESETS)[number] | undefined): Result {
-  // The sender's BIC is in front of the first message: in the SWIFT envelope, or in bunq's header
-  // lines. Revolut writes neither, so it needs `--preset`.
-  let start = text.indexOf(':20:')
-  let head = text.slice(0, start === -1 ? 0 : start)
-  let preset =
-    forced ?? MT940_PRESETS.find(({ bank }) => bank.bic.some((bic) => head.includes(bic)))
-
-  if (preset === undefined) {
-    let parsed = mt940.parse(text)
-    let statements = mt940.toStatements(parsed)
-    return {
-      format: 'mt940',
-      preset: null,
-      ...checked(
-        statements,
-        'likely',
-        [`sniff found ${messageTypes(parsed)}, no preset matched its sender`],
-        countsEveryEntry
-      ),
-      parsed,
-      statements,
+// Why `read` picked the format and the preset, and what else matched
+function reasons(name: string, detection: Detection) {
+  let found: string[]
+  switch (detection.format) {
+    case 'coda':
+      found = ['sniff found CODA']
+      break
+    case 'camt':
+      found = [
+        `sniff found ${detection.parsed.type === 'statement' ? 'a camt.053 statement' : 'a camt.052 report'}`,
+      ]
+      break
+    case 'mt940':
+      found = [
+        detection.preset === null
+          ? `sniff found ${messageTypes(detection.parsed)}, no preset matched its sender`
+          : values.preset
+            ? '--preset'
+            : `sniff found MT940, sent by ${detection.preset.bank.name}`,
+      ]
+      break
+    case 'csv': {
+      let { preset, guess } = detection
+      if (guess !== null) {
+        return [
+          'no preset matched its header, so guess inferred the columns',
+          ...guess.assumed.map((setting) => `assumed the ${setting} format`),
+          `options ${JSON.stringify(guess.options)}`,
+        ]
+      }
+      let { filename } = preset!.match
+      return [
+        values.preset
+          ? '--preset'
+          : filename !== undefined && matchesFilename(filename, name)
+            ? 'its header and file name match'
+            : 'its header matches',
+        ...detection.others.map((other) => `${other.id} matches as well`),
+      ]
+    }
+    default: {
+      detection satisfies never
+      throw new Error('Unexpected format')
     }
   }
 
-  let { parsed, statements } = preset.read(text)
-  return {
-    format: 'mt940',
-    preset: { id: preset.id, bank: preset.bank.name },
-    ...checked(
-      statements,
-      'likely',
-      forced ? ['--preset'] : [`sniff found MT940, sent by ${preset.bank.name}`],
-      countsEveryEntry
-    ),
-    parsed,
-    statements,
+  if (detection.confidence === 'verified') {
+    return [
+      ...found,
+      ...detection.checks.map((check) =>
+        check === 'balances'
+          ? 'the balances add up'
+          : 'the :90D: and :90C: totals count every entry'
+      ),
+    ]
+  }
+  return detection.problems.length > 0 ? found : [...found, 'no balances to check']
+}
+
+function problem(problem: Problem) {
+  switch (problem.type) {
+    case 'currencies':
+      return `statement ${problem.statement + 1} can't be checked: its balances and transactions are in ${problem.currencies.join(', ')}`
+    case 'unbalanced':
+      return `statement ${problem.statement + 1} doesn't add up: the opening balance and the transactions make ${decimal(problem.expected)}, the closing balance is ${decimal(problem.closing)}`
+    default: {
+      problem satisfies never
+      throw new Error('Unexpected problem')
+    }
   }
 }
 
@@ -264,168 +231,6 @@ function readMT940(text: string, forced: (typeof MT940_PRESETS)[number] | undefi
 function messageTypes(messages: mt940.Message[]) {
   let types = new Set(messages.map(({ type }) => (type === 'statement' ? 'MT940' : 'MT942')))
   return [...types].sort().join(' and ')
-}
-
-// An MT 942 has no balances to check. The parser checked its :90D: and :90C: totals against its
-// entries and floor limits, so when the totals count as many entries as the message has, every entry
-// is in it.
-function countsEveryEntry({ source }: Statement) {
-  let message = source as mt940.Message
-  if (message.type !== 'report') return false
-  let { debit_entries: debits, credit_entries: credits, transactions } = message
-  return debits !== null && credits !== null && debits.count + credits.count === transactions.length
-}
-
-function readCsv(name: string, text: string, forced: Preset | undefined): Result {
-  let errors: string[] = []
-  let matches = forced
-    ? [{ preset: forced, table: csv.parse(text, forced.options), filename: false }]
-    : CSV_PRESETS.flatMap((preset) => {
-        // Only a preset whose header is in the file reads every row, and its errors are kept: a file
-        // of a known bank that doesn't parse shouldn't be guessed instead
-        if (!preset.match.headers.some((header) => hasHeader(text, header, preset))) return []
-        let table: csv.Table
-        try {
-          table = csv.parse(text, preset.options)
-        } catch (error) {
-          errors.push(`${preset.id} matches the header, but: ${message(error)}`)
-          return []
-        }
-        if (!preset.match.headers.some((header) => sameCells(header, table.header))) return []
-        let { filename } = preset.match
-        return [
-          { preset, table, filename: filename !== undefined && matchesFilename(filename, name) },
-        ]
-      })
-
-  // Banks that share a header, such as BNP Paribas Fortis and Fintro, differ in their file names
-  matches.sort((a, z) => Number(z.filename) - Number(a.filename))
-
-  let options = { account: values.account, currency: values.currency }
-  let [best, ...others] = matches
-  if (best) {
-    let reasons = [
-      forced ? '--preset' : best.filename ? 'its header and file name match' : 'its header matches',
-      ...others.map(({ preset }) => `${preset.id} matches as well`),
-    ]
-    return {
-      format: 'csv',
-      preset: { id: best.preset.id, bank: best.preset.bank.name },
-      confidence: 'likely',
-      reasons,
-      problems: [],
-      parsed: best.table,
-      statements: statementsOrError(() => csv.toStatements(best.table, options)),
-    }
-  }
-
-  if (errors.length > 0) throw new Error(errors.join('\n'))
-
-  let guess = csv.guess(text)
-  let table = csv.parse(text, guess.options)
-  return {
-    format: 'csv',
-    preset: null,
-    confidence: 'guess',
-    reasons: [
-      'no preset matched its header, so guess inferred the columns',
-      ...guess.assumed.map((setting) => `assumed the ${setting} format`),
-      `options ${JSON.stringify(guess.options)}`,
-    ],
-    problems: [],
-    parsed: table,
-    statements: statementsOrError(() => csv.toStatements(table, options)),
-  }
-}
-
-// Whether one of the first lines is the header. Banks don't quote a delimiter or a line break in their
-// header, so splitting the line is enough to tell, before `csv.parse` reads every row.
-function hasHeader(text: string, header: string[], { options }: Preset) {
-  let start = 0
-  for (let n = 0; n < HEADER_LINES && start < text.length; n++) {
-    let end = start
-    while (end < text.length && text[end] !== '\n' && text[end] !== '\r') end++
-    let cells = text
-      .slice(start, end)
-      .split(options.delimiter)
-      .map((cell) => {
-        let trimmed = cell.trim()
-        return trimmed.startsWith('"') && trimmed.endsWith('"')
-          ? trimmed.slice(1, -1).trim()
-          : trimmed
-      })
-    if (sameCells(header, cells)) return true
-    start = text[end] === '\r' && text[end + 1] === '\n' ? end + 2 : end + 1
-  }
-  return false
-}
-
-function sameCells(a: string[], b: string[]) {
-  return a.length === b.length && a.every((cell, i) => cell === b[i])
-}
-
-function statementsOrError(map: () => Statement[]) {
-  try {
-    return map()
-  } catch (error) {
-    return `${message(error)}, pass --account or --currency`
-  }
-}
-
-// `verified` when every statement has both balances and its transactions add up to them, or has no
-// balances but totals that count every entry, as an MT 942 can. The parsers already throw on a file
-// that doesn't add up, except where they can't check it, such as a CAMT statement of several pages or
-// in several currencies.
-function checked(
-  statements: Statement[],
-  otherwise: Result['confidence'],
-  reasons: string[],
-  countsEveryEntry: (statement: Statement) => boolean = () => false
-): Pick<Result, 'confidence' | 'reasons' | 'problems'> {
-  let problems: string[] = []
-  let complete = statements.length > 0
-  let checks = new Set<string>()
-  for (let [i, statement] of statements.entries()) {
-    let { opening_balance: opening, closing_balance: closing } = statement
-    if (opening === null || closing === null) {
-      if (countsEveryEntry(statement)) {
-        checks.add('the :90D: and :90C: totals count every entry')
-      } else {
-        complete = false
-      }
-      continue
-    }
-    checks.add('the balances add up')
-
-    // Amounts in different currencies can't be added up
-    let currencies = new Set([
-      opening.currency,
-      closing.currency,
-      ...statement.transactions.map(({ currency }) => currency),
-    ])
-    if (currencies.size > 1) {
-      problems.push(
-        `statement ${i + 1} can't be checked: its balances and transactions are in ${[...currencies].join(', ')}`
-      )
-      continue
-    }
-
-    let expected = statement.transactions.reduce(
-      (total, { amount }) => total + amount,
-      opening.amount
-    )
-    if (expected !== closing.amount) {
-      problems.push(
-        `statement ${i + 1} doesn't add up: the opening balance and the transactions make ${decimal(expected)}, the closing balance is ${decimal(closing.amount)}`
-      )
-    }
-  }
-
-  if (problems.length > 0) return { confidence: otherwise, reasons, problems }
-  if (!complete) {
-    return { confidence: otherwise, reasons: [...reasons, 'no balances to check'], problems }
-  }
-  return { confidence: 'verified', reasons: [...reasons, ...checks], problems }
 }
 
 function message(error: unknown) {

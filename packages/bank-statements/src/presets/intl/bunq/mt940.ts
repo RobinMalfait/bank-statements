@@ -15,6 +15,7 @@ import {
   update,
   onlyStatements,
 } from '../../read.ts'
+import type { MT940Preset } from '../../types.ts'
 
 export const bank = { name: 'bunq', bic: ['BUNQNL2A'] }
 
@@ -201,3 +202,11 @@ function parseOriginalAmount(line: string, where: string) {
 }
 
 const BYTE_ORDER_MARK = 0xfeff
+
+export const mt940: MT940Preset<ReturnType<typeof parse>> = {
+  id: 'intl/bunq/mt940',
+  bank,
+  format: 'mt940',
+  parse,
+  toStatements,
+}

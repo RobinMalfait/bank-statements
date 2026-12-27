@@ -1,6 +1,7 @@
 import { isValidIban, normalizeIban, ParseError, quote } from '@robinmalfait/bank-statement-core'
 import { parse as parseMT940, toStatements as toMT940Statements } from '@robinmalfait/mt940-parser'
 import { isDigit, update, onlyStatements } from '../../read.ts'
+import type { MT940Preset } from '../../types.ts'
 
 export const bank = { name: 'Revolut', bic: ['REVOLT21'] }
 
@@ -94,3 +95,11 @@ function startsSubfield(line: string, start: number) {
 }
 
 const CARET = 0x5e
+
+export const mt940: MT940Preset<ReturnType<typeof parse>> = {
+  id: 'intl/revolut/mt940',
+  bank,
+  format: 'mt940',
+  parse,
+  toStatements,
+}
