@@ -24,5 +24,5 @@ export type MT940Preset<Parsed extends Message[] = Message[]> = {
   bank: { name: string; bic: string[] }
   format: 'mt940'
   parse(text: string): Parsed
-  toStatements(parsed: Parsed): Statement[]
+  toStatements(parsed: Parsed): Statement<Parsed[number], Parsed[number]['transactions'][number]>[]
 }

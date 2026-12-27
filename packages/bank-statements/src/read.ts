@@ -31,8 +31,9 @@ export type ReadOptions = {
 // How sure `read` is of what it read:
 //
 // - `verified`: every statement's transactions add up from its opening to its closing balance in one
-//   currency, or an MT942 report's totals count every entry in it
-// - `likely`: a format or a preset matched, without balances to check
+//   currency, the account's as well, or an MT942 report's totals count every entry in it
+// - `likely`: a format or a preset matched, without balances to check, or with balances that don't
+//   prove every entry is there, as on a page of a CAMT statement
 // - `guess`: no preset matched a CSV export, so `guess` inferred its columns
 export type Confidence = 'verified' | 'likely' | 'guess'
 
@@ -48,13 +49,24 @@ type Common = { confidence: Confidence; checks: Check[]; problems: Problem[] }
 
 export type Detection = Common &
   (
-    | { format: 'coda'; preset: null; parsed: coda.Statement[]; statements: Statement[] }
-    | { format: 'camt'; preset: null; parsed: camt.Message; statements: Statement[] }
+    | {
+        format: 'coda'
+        preset: null
+        parsed: coda.Statement[]
+        statements: Statement<coda.Statement, coda.Movement>[]
+      }
+    | {
+        format: 'camt'
+        preset: null
+        parsed: camt.Message
+        statements: Statement<camt.Statement, camt.Entry | camt.TransactionDetails>[]
+      }
     | {
         format: 'mt940'
         preset: MT940Preset | null
         parsed: mt940.Message[]
-        statements: Statement[]
+        // A preset's statements have more fields in `source`
+        statements: Statement<mt940.Message, mt940.Transaction>[]
       }
     | {
         format: 'csv'
@@ -66,7 +78,7 @@ export type Detection = Common &
         parsed: csv.Table
         // `null` when the export has no account or currency column and the options don't give
         // them, which `needs` lists
-        statements: Statement[] | null
+        statements: Statement<csv.Table, csv.Transaction>[] | null
         needs: ('account' | 'currency')[]
       }
   )
@@ -141,10 +153,19 @@ function readCoda(text: string): Detection {
   return { format: 'coda', preset: null, ...verify(statements), parsed, statements }
 }
 
+// The parser only checks the balances of a statement that has all its entries, the same ones
+// `toStatements` checks. A page of a message or a statement has only some of them, and an entry with
+// a proprietary status was left out without knowing whether it was booked. So adding up isn't proof.
 function readCamt(text: string): Detection {
   let parsed = camt.parse(text)
   let statements = camt.toStatements(parsed)
-  return { format: 'camt', preset: null, ...verify(statements), parsed, statements }
+  let pages = [parsed.group_header.pagination, ...statements.map(({ source }) => source.pagination)]
+  let complete =
+    pages.every((page) => page === null || (Number(page.page) === 1 && page.last)) &&
+    statements.every(({ source }) => source.entries.every(({ status }) => status.type === 'code'))
+  let common = verify(statements)
+  if (!complete) common = { ...common, confidence: 'likely', checks: [] }
+  return { format: 'camt', preset: null, ...common, parsed, statements }
 }
 
 function readMT940(text: string, forced: MT940Preset | null): Detection {
@@ -294,6 +315,8 @@ function readCsv(
   }
 }
 
+// A CSV export of only a header has no statements, because banks export that for a period without
+// transactions
 function toStatements(table: csv.Table, { account, currency }: ReadOptions) {
   let needs: ('account' | 'currency')[] = []
   if (account === undefined && table.transactions.some((row) => row.account === null)) {
@@ -337,9 +360,12 @@ function sameCells(a: string[], b: string[]) {
 // that doesn't add up, except where they can't check it, such as a CAMT statement of several pages
 // or in several currencies.
 function verify(statements: Statement[]): Common {
+  // A file of no statements, such as an empty file read as CODA or MT940, has nothing in it
+  if (statements.length === 0) throw new ParseError('Expected a statement, got none', null)
+
   let problems: Problem[] = []
   let checks = new Set<Check>()
-  let complete = statements.length > 0
+  let complete = true
   for (let [i, statement] of statements.entries()) {
     let { opening_balance: opening, closing_balance: closing } = statement
     if (opening === null || closing === null) {
@@ -351,6 +377,7 @@ function verify(statements: Statement[]): Common {
 
     // Amounts in different currencies can't be added up
     let currencies = new Set([
+      ...(statement.account.currency === null ? [] : [statement.account.currency]),
       opening.currency,
       closing.currency,
       ...statement.transactions.map(({ currency }) => currency),
