@@ -33,8 +33,13 @@ export function toStatements(statements: Statement[]): SharedStatement<Statement
     return {
       account: {
         number: account.number,
-        // Account structures 2 and 3 (see 7.5)
-        iban: account.type === 2 || account.type === 3 ? toIban(account.number) : null,
+        // Account structures 0, 2 and 3 (see 7.5)
+        iban:
+          account.type === 0
+            ? toBelgianIban(account.number)
+            : account.type === 2 || account.type === 3
+              ? toIban(account.number)
+              : null,
         bic: header.account.bic || null,
         currency,
       },
@@ -228,6 +233,27 @@ function toIban(number: string) {
   let iban = normalizeIban(number)
   return isValidIban(iban) ? iban : null
 }
+
+// A Belgian account number is 10 digits followed by 2 check digits: the remainder of the 10 digits
+// divided by 97, or 97 when that's 0. Its IBAN is `BE`, 2 check digits and the 12 digits, so it says
+// nothing the account number doesn't, but apps match accounts by IBAN.
+function toBelgianIban(number: string) {
+  if (number.length !== 12) return null
+  for (let i = 0; i < number.length; i++) {
+    let char = number.charCodeAt(i)
+    if (char < ZERO || char > NINE) return null
+  }
+  let digits = Number(number)
+  if ((Math.floor(digits / 100) % 97 || 97) !== digits % 100) return null
+
+  // ISO 7064 MOD 97-10: the check digits are 98 minus the remainder of the account number followed by
+  // `BE` as 1114 and `00` in place of the check digits
+  let check = 98 - (((digits % 97) * 1_000_000 + 111_400) % 97)
+  return `BE${check < 10 ? '0' : ''}${check}${number}`
+}
+
+const ZERO = 0x30
+const NINE = 0x39
 
 function isZeros(value: string) {
   for (let i = 0; i < value.length; i++) {

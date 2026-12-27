@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add the multiple file code to the trailer, `multiple_file_code`
 - Add the extension zone of an IBAN of a Belgian account number (account structure 2), `extension_zone`
+- `toStatements` fills `account.iban` for a Belgian account number (account structure 0) whose check digits pass
 - `toStatements` fills `counterparty.ultimate` with the ultimate debtor (009) of a credit and the ultimate creditor (008) of a debit
 - `toStatements` reads the `return` from communication 127 when record 2.2 leaves it blank
 - Add `toStatements`, which maps parsed statements to the shared `Statement` and `Transaction` types of `@robinmalfait/bank-statement-core`, with the IBAN of the account and the counterparty

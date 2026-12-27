@@ -83,8 +83,11 @@ function movement(input: {
 
 // A statement for account BE68 5390 0754 7034 (structure 2) with the given movements, the new
 // balance and trailer are derived from their totals
-function file(movements: { amount: number; records: string[] }[], applicationCode = '00000') {
-  let account = 'BE68539007547034'.padEnd(34) + 'EUR'
+function file(
+  movements: { amount: number; records: string[] }[],
+  applicationCode = '00000',
+  { structure, account } = { structure: '2', account: 'BE68539007547034'.padEnd(34) + 'EUR' }
+) {
   let old = 1000000
   let debit = 0
   let credit = 0
@@ -95,7 +98,7 @@ function file(movements: { amount: number; records: string[] }[], applicationCod
   let records = [
     record({
       1: '1',
-      2: '2',
+      2: structure,
       3: '155',
       6: account,
       43: amount(old).sign,
@@ -479,6 +482,26 @@ it('should only accept references and accounts that pass their check digits', ()
   expect(statement.transactions[0].counterparty.account).toMatchObject({
     number: 'BE68539007547035',
     iban: null,
+  })
+})
+
+// ISO 13616's example IBAN BE68 5390 0754 7034 is the Belgian account number 539-0075470-34
+it.each([
+  ['539007547034', 'BE68539007547034'],
+  ['539007547035', null], // 5390075470 divided by 97 leaves 34, not 35
+])('should give the Belgian account number %s the IBAN %s', (number, iban) => {
+  let movements = [{ amount: 400, records: movement({ id: '00010000', amount: 400 }) }]
+  let structure0 = file(movements, '00000', {
+    structure: '0',
+    // 12 N account number, 1 AN blank, 3 AN currency, then 21 AN that are blank here
+    account: `${number} EUR`.padEnd(37),
+  })
+
+  expect(toStatements(parse(structure0))[0].account).toEqual({
+    number,
+    iban,
+    bic: 'HBKABE22',
+    currency: 'EUR',
   })
 })
 
