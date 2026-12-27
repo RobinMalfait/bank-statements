@@ -3,6 +3,7 @@
 // - EN: https://febelfin.be/media/pages/publicaties/2023/febelfin-standaarden-voor-online-bankieren/5d601609cd-1754302976/standard-coda-2.7-en.pdf
 
 import { isoDate, ParseError, quote } from '@robinmalfait/bank-statement-core'
+import { namesSeparateApplication } from './statements.ts'
 
 type Line = { line: string; lineNumber: number }
 
@@ -152,6 +153,16 @@ function parseStatement(records: Line[]) {
       }
     }
 
+    // Link code (see 5.6): 1 on the last part when an information record follows, so one that's
+    // missing isn't left out without a word
+    let last = records[position]
+    if (last.line[127] === '1' && !records[position + 1]?.line.startsWith('31')) {
+      throw new ParseError(
+        `Expected an information record (3.1) after the link code 1 on line ${last.lineNumber}`,
+        { type: 'line', line: last.lineNumber }
+      )
+    }
+
     return parts
   }
 
@@ -276,7 +287,7 @@ function parseStatement(records: Line[]) {
 
         if (oldBalance !== null) {
           let { type, number, currency } = oldBalance.account
-          let account = parseAccount(type, line.slice(4, 41))
+          let account = read(lineNumber, () => parseAccount(type, line.slice(4, 41)))
           if (account.number !== number || account.currency !== currency) {
             throw new ParseError(
               `Expected the same account as the old balance on line ${lineNumber}`,
@@ -439,7 +450,7 @@ function balanceMismatch({
 // Both balances are zero in a "separate application" (see 7.2.1), it only contains some movements
 function isSeparateApplication({ header, balance }: Pick<Statement, 'header' | 'balance'>) {
   return (
-    header.external_application_code !== '00000' &&
+    namesSeparateApplication(header.external_application_code) &&
     balance.old.balance === 0 &&
     balance.new?.balance === 0
   )
@@ -575,7 +586,20 @@ function parseOldBalance(line: string) {
   }
 }
 
+// The account of a statement, which `toStatements` and an app pick and check its statements by
 function parseAccount(structure: number, line: string) {
+  let account = parseAccountZone(structure, line)
+  if (account.number === '') {
+    throw new ParseError('Expected an account number, got a blank', null)
+  }
+  // A blank currency is read, and `toStatements` refuses it
+  if (account.currency !== '' && !isCurrency(account.currency)) {
+    throw new ParseError(`Expected a currency code, got ${quote(account.currency)}`, null)
+  }
+  return account
+}
+
+function parseAccountZone(structure: number, line: string) {
   let stream = new StringStream(line)
 
   switch (structure) {
@@ -2038,7 +2062,9 @@ function parseSignedAmount(digits: string, sign: string) {
   }
 }
 
-// Date zones can be unused or unknown, in which case they are blank or contain zeros. A guarantee without fixed term uses `999999` as its maturity date.
+// Date zones can be unused or unknown, in which case they contain zeros. A guarantee without fixed
+// term uses `999999` as its maturity date. The blank zones of structured communications are read by
+// `StringStream.date`.
 function parseOptionalDate(input: string) {
   return isRepeated(input, ZERO) || isRepeated(input, NINE) ? null : parseDate(input)
 }
@@ -2638,7 +2664,12 @@ function stringifyCommunication(communication: Communication): string {
   }
 }
 
+// The caller's mistakes, so plain `Error`s, for the accounts `parseAccount` refuses
 function writeAccount(account: Statement['account']) {
+  if (account.number.trim() === '') throw new Error('Expected an account number, got a blank')
+  if (account.currency !== '' && !isCurrency(account.currency)) {
+    throw new Error(`Expected a currency code, got ${quote(account.currency)}`)
+  }
   switch (account.type) {
     case 0:
       return (
@@ -2718,10 +2749,20 @@ function writeDate(date: string | null, length: 6 | 8 | 10) {
   let [year = '', month, day] = calendarDate.split('-')
   let [hour = '', minute = ''] = time.split(':')
   let zone = `${day}${month}${length === 8 ? year : year.slice(-2)}${hour}${minute}`
-  if (zone.length > length || parseDate(zone) !== date) {
+  if (zone.length > length || !reads(() => parseDate(zone) === date)) {
+    // The caller's mistake, so a plain `Error` that quotes the date as it was given
     throw new Error(`Expected a date, got ${quote(date)}`)
   }
   return zone.padEnd(length)
+}
+
+function reads(read: () => boolean) {
+  try {
+    return read()
+  } catch (error) {
+    if (error instanceof ParseError) return false
+    throw error
+  }
 }
 
 const BLANK_RECORD = ' '.repeat(128)

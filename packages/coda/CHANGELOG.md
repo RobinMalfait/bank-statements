@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `toStatements` recognizes an RF creditor reference with spaces or lowercase letters, and returns it without them
 - Remove the padding from the number of communication 103
 - `stringify` starts the detail number of a long free communication at 0000 again after 9999, instead of throwing
+- Throw when the account number of a balance is blank or its currency isn't a three-letter code, and `stringify` throws on such an account
+- Throw when the link code of a movement says an information record (3.1) follows and none does, instead of leaving it out
+- A blank or zero external application code, also shifted by a blank, isn't a separate application, so its zero balances are read as balances
+- `stringify` throws a plain `Error` that quotes the date as it was given for a date it can't write
 
 ## [1.0.1] - 2026-12-24
 

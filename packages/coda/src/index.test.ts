@@ -187,7 +187,7 @@ it('should parse information 3.1 (#2)', () => {
       statement(
         '21000100000007500005482        0000000001767820251214004800000'.padEnd(115) +
           '25121421400 1',
-        '31000100073403076534383000143  335370000ekeningING Plus BE12 3215 1548 2121 EUR Compte à vue BE25 3215 2158 2315             0 1'
+        '31000100073403076534383000143  335370000ekeningING Plus BE12 3215 1548 2121 EUR Compte à vue BE25 3215 2158 2315             0 0'
       )
     )[0].movements[0].information
   ).toMatchInlineSnapshot(`
@@ -840,7 +840,7 @@ it('should parse movement 2.3', () => {
       statement(
         '21000100000001200002835        0000000001767820251214001120000'.padEnd(115) +
           '25121421401 0',
-        '2300010000BE54805480215856                  EURBVBA.BAKKER PIET                         MESSAGE                              0 1'
+        '2300010000BE54805480215856                  EURBVBA.BAKKER PIET                         MESSAGE                              0 0'
       )
     )[0].movements
   ).toMatchInlineSnapshot(`
@@ -1314,7 +1314,35 @@ it('should parse a separate application, where the balances are always zero', ()
     )
 
   expect(parse(file('00001'))[0].movements).toHaveLength(1)
-  expect(() => parse(file('00000'))).toThrow('Expected the new balance to be 9680, got 0')
+  // Blank or zeros name no separate application, also when the zone is shifted by a blank
+  for (let code of ['00000', '     ', ' 0000']) {
+    expect(() => parse(file(code))).toThrow(
+      parseError('Expected the new balance to be 9680, got 0 on line 4')
+    )
+  }
+})
+
+it('should throw on an account without a number, or with a currency that is no code', () => {
+  let movement = `2100010000${' '.repeat(21)}0000000000009680251214001120000${' '.repeat(53)}25121421400 0`
+  let file = (account: string) =>
+    statement(`10155${account.padEnd(37)}${'0'.repeat(16)}241224${' '.repeat(61)}255`, movement)
+
+  expect(() => parse(file(`${' '.repeat(12)} EUR0BE`))).toThrow(
+    parseError('Expected an account number, got a blank on line 2')
+  )
+  expect(() => parse(file('001548226815 1230BE'))).toThrow(
+    parseError('Expected a currency code, got "123" on line 2')
+  )
+})
+
+it('should throw when the link code says an information record follows, but none does', () => {
+  let movement = (link: string) =>
+    `2100010000${' '.repeat(21)}0000000000009680251214001120000${' '.repeat(53)}25121421400 ${link}`
+
+  expect(() => parse(statement(movement('0')))).not.toThrow()
+  expect(() => parse(statement(movement('1')))).toThrow(
+    parseError('Expected an information record (3.1) after the link code 1 on line 3')
+  )
 })
 
 // Sample 4 is not included because it is corrupt: some of its columns are shifted
@@ -1399,9 +1427,27 @@ it('should not stringify values that do not fit in the file', () => {
     `Expected at most 35 characters, got 100: "${'x'.repeat(40)}…"`
   )
   expect(stringifyWith({ customer_reference: 'a\nb' })).toThrow('single line')
-  expect(stringifyWith({ value_date: '2025-02-31' })).toThrow('Expected a date')
+  // The caller's mistake, not a broken file, quoting the date as it was given
+  expect(stringifyWith({ value_date: '2025-02-31' })).toThrow(
+    expect.objectContaining({ name: 'Error', message: 'Expected a date, got "2025-02-31"' })
+  )
   expect(stringifyWith({ value_date: '14/12/2025' })).toThrow('Expected a date')
   expect(stringifyWith({ value_date: '1925-12-14' })).toThrow('Expected a date')
+})
+
+it('should not stringify an account that parse refuses', async () => {
+  let [result] = parse(await readFile(new URL('./samples/sample1.cod', import.meta.url), 'utf8'))
+  let stringifyWith = (changes: Partial<Statement['account']>) => () =>
+    stringify([{ ...result, account: { ...result.account, ...changes } as Statement['account'] }])
+
+  expect(stringifyWith({})).not.toThrow()
+  expect(stringifyWith({ currency: '' })).not.toThrow()
+  expect(stringifyWith({ number: '' })).toThrow(
+    expect.objectContaining({ name: 'Error', message: 'Expected an account number, got a blank' })
+  )
+  expect(stringifyWith({ currency: '123' })).toThrow(
+    expect.objectContaining({ name: 'Error', message: 'Expected a currency code, got "123"' })
+  )
 })
 
 it('should not stringify what parse would read differently', () => {

@@ -13,6 +13,14 @@ import {
 import { parseStructuredCommunication } from '@robinmalfait/bank-statement-core/be'
 import type { Movement, Statement } from './index.ts'
 
+// Whether the code "separate application" (5.1) names one. Banks choose its digits freely, but blank
+// or zeros mean the file is an ordinary statement, also when the zone is shifted by a blank.
+export function namesSeparateApplication(code: string) {
+  let trimmed = code.trim()
+  for (let i = 0; i < trimmed.length; i++) if (trimmed[i] !== '0') return true
+  return false
+}
+
 // Maps parsed statements to the shape every parser in `@robinmalfait/bank-statement-core` shares.
 // The top-level movements are the transactions, because they add up to the new balance. Their details
 // are a breakdown that's already included in their amount.
@@ -27,7 +35,7 @@ export function toStatements(statements: Statement[]): SharedStatement<Statement
     // A separate application (see 7.2.1) has two balances of zero, which aren't the balance of the
     // account
     let hasBalances =
-      header.external_application_code === '00000' ||
+      !namesSeparateApplication(header.external_application_code) ||
       balance.old.balance !== 0 ||
       (balance.new !== null && balance.new.balance !== 0)
 

@@ -1,6 +1,7 @@
 import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
-import { parse, sniff, stringify, toStatements } from '.'
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
+import { parse, ParseError, sniff, stringify, toStatements } from '.'
 
 // Writes a record based on the 1-based positions from the specification. This is intentionally
 // independent from the offsets used in the parser.
@@ -451,6 +452,30 @@ it('should map every statement to transactions that add up to its balances', asy
         expect(opening_balance.amount + total).toBe(closing_balance.amount)
       }
     })
+  )
+})
+
+it('should parse or throw a ParseError on its line when a character changes', async () => {
+  await fc.assert(
+    fc.property(
+      statement,
+      fc.nat(),
+      fc.constantFrom(...'0123456789 ABCDEFX-+.'.split('')),
+      ({ lines }, index, character) => {
+        let contents = lines.join('\n')
+        let position = index % contents.length
+        let changed = contents.slice(0, position) + character + contents.slice(position + 1)
+        try {
+          parse(changed)
+        } catch (error) {
+          expect(error).toBeInstanceOf(ParseError)
+          let { message, location } = error as ParseError
+          expect(error).toEqual(parseError(message))
+          expect(location).not.toBeNull()
+        }
+      }
+    ),
+    { numRuns: 200 }
   )
 })
 
