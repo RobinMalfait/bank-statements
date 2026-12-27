@@ -279,8 +279,13 @@ it('should accept exactly one pair of check digits for each IBAN and creditor re
 })
 
 it('should quote the first 40 characters of a value', async () => {
+  // fast-check keeps strings short by default, so lengths around the limit are chosen first, or a
+  // limit of 39 or 41 could pass
+  let value = fc
+    .integer({ min: 0, max: 80 })
+    .chain((length) => fc.string({ minLength: length, maxLength: length, unit: 'binary' }))
   await fc.assert(
-    fc.property(fc.string({ maxLength: 200, unit: 'binary' }), (value) => {
+    fc.property(value, (value) => {
       let quoted = JSON.parse(quote(value)) as string
 
       if (value.length <= 40) {
