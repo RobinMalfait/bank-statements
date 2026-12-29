@@ -1,5 +1,5 @@
-import type { Statement } from '@robinmalfait/bank-statement-core'
-import type { Options } from '@robinmalfait/csv-parser'
+import type { Balance, Statement } from '@robinmalfait/bank-statement-core'
+import type { Options, Table } from '@robinmalfait/csv-parser'
 import type { Message } from '@robinmalfait/mt940-parser'
 
 // How one bank uses a format, as data, so detection can score every preset against a file
@@ -14,6 +14,9 @@ export type Preset = {
     filename?: string
   }
   options: Options
+  // For a bank that writes the account's balance above the header, as Belfius does, since a CSV
+  // row has no place for it. `null` when the file leaves it empty.
+  closingBalance?(table: Table): Balance | null
 }
 
 // How one bank differs from the MT940 specification, as code: its `parse` and `toStatements` wrap

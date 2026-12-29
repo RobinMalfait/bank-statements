@@ -45,7 +45,8 @@ Node, Bun and Deno has, to unpack it.
   live in `packages/bank-statements/src/presets/<country>/<bank>/`, such as `be/kbc/`, grouped by
   country because ING Belgium and ING Netherlands export different files. Banks that serve many
   countries, like Revolut and Wise, go in `intl/`. A CSV preset is data, a `Preset` with the header
-  and the options for `csv-parser`. An MT940 preset is code, an `MT940Preset` with a `parse` and
+  and the options for `csv-parser`, and, for a bank that writes the balance above the header, a
+  `closingBalance` that reads it from the table, as Belfius's does. An MT940 preset is code, an `MT940Preset` with a `parse` and
   `toStatements` that wrap the MT940 parser's.
 - **Detection** works out the format and the bank of a file, parses it with the best match, and says
   how sure it is: `verified` when the balances add up in one currency, or when the totals of an MT942

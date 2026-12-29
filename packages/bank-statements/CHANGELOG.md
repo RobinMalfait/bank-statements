@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `read` gives a Belfius export the balance above its header as `closing_balance`, through the new `closingBalance` of a CSV `Preset`
+
 ## [1.1.1] - 2026-12-27
 
 ### Fixed
