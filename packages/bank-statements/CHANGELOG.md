@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `read` reads a CSV export without a header, through `guess`
+
 ## [1.1.2] - 2026-12-29
 
 ### Added

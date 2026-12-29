@@ -5,7 +5,7 @@ import {
   quote,
   type DateFormat,
 } from '@robinmalfait/bank-statement-core'
-import type { Columns, DecimalMark, Delimiter, Options } from './index.ts'
+import type { Column, Columns, DecimalMark, Delimiter, Options } from './index.ts'
 import { isCurrency, readRows, toText, type Row } from './read.ts'
 
 export type Guess = {
@@ -266,17 +266,22 @@ function hasLetter(value: string) {
 // amount.
 export function guess(input: string | Uint8Array): Guess {
   let text = toText(input)
-  let { delimiter, header, body } = guessLayout(text)
-  let names = header.cells.map(normalize)
+  let { delimiter, header, body, width } = guessLayout(text)
+  // A file without a header has no names, so every column gets its role from its values
+  let cells = header?.cells ?? Array.from({ length: width }, () => '')
+  let line = header?.line ?? body[0].line
+  let where = header ? `in the header on line ${line}` : `on line ${line}`
+  let names = cells.map(normalize)
 
   let all = names.map((_, index) => index)
   // A column without a name, or with the name of another one, can't be referred to by its name:
-  // `parse` throws on a name that several columns have
+  // `parse` throws on a name that several columns have. One without a name is referred to by its
+  // position, and gets its role from its values only.
   let count = new Map<string, number>()
-  for (let cell of header.cells) count.set(cell.trim(), (count.get(cell.trim()) ?? 0) + 1)
-  let usable = all.filter(
-    (index) => names[index] !== '' && count.get(header.cells[index].trim()) === 1
-  )
+  for (let cell of cells) count.set(cell.trim(), (count.get(cell.trim()) ?? 0) + 1)
+  let usable = all.filter((index) => names[index] !== '' && count.get(cells[index].trim()) === 1)
+  let byName = new Set(usable)
+  let ref = (index: number): Column => (byName.has(index) ? cells[index].trim() : index)
   let values = all.map((index) =>
     body.map((row) => row.cells[index].trim()).filter((value) => value !== '')
   )
@@ -287,9 +292,11 @@ export function guess(input: string | Uint8Array): Guess {
   let isDate = (index: number) => values[index].length > 0 && dates[index].length > 0
 
   // Only money says which decimal mark a file uses: a reference like `12.34` or a date like
-  // `01.02.26` doesn't, and would outvote an amount like `1.500`
+  // `01.02.26` doesn't, and would outvote an amount like `1.500`. So in a file with a header, a
+  // column without a name doesn't vote, as it's never the amount.
+  let voters = header === null ? all : usable
   let decimal = guessDecimal(
-    usable
+    voters
       .filter((index) => !isDate(index) && isMoneyName(names[index]))
       .flatMap((index) => values[index])
   )
@@ -343,10 +350,10 @@ export function guess(input: string | Uint8Array): Guess {
   // and two of them can't be told apart
   let isExactAmount = (index: number) => AMOUNT.includes(names[index])
   if (all.filter(isExactAmount).length > 1) {
-    throw new ParseError(
-      `Expected one column named as the amount, got several in the header on line ${header.line}`,
-      { type: 'line', line: header.line }
-    )
+    throw new ParseError(`Expected one column named as the amount, got several ${where}`, {
+      type: 'line',
+      line,
+    })
   }
   let byAmountName = [
     ...usable.filter(isExactAmount),
@@ -366,7 +373,10 @@ export function guess(input: string | Uint8Array): Guess {
     }
   }
 
-  let free = () => usable.filter((index) => !taken.has(index))
+  // A column without a name can still be read for its values. One whose name another column has is
+  // left out, as that name says what it holds, such as two balances, but not which is which.
+  let free = () =>
+    all.filter((index) => !taken.has(index) && (names[index] === '' || byName.has(index)))
 
   if (!found.has('booking_date')) {
     let index = free().find((index) => isDate(index) && isFull(index))
@@ -394,14 +404,14 @@ export function guess(input: string | Uint8Array): Guess {
         return value !== '' && !isAmountIn(value, decimal.mark)
       })
       throw new ParseError(
-        `Expected amounts with the decimal mark of the others in column ${index + 1}, which is named as the amount, on line ${row?.line ?? header.line}`,
-        { type: 'line', line: row?.line ?? header.line }
+        `Expected amounts with the decimal mark of the others in column ${index + 1}, which is named as the amount, on line ${row?.line ?? line}`,
+        { type: 'line', line: row?.line ?? line }
       )
     }
     let row = body.find((row) => row.cells[index].trim() === '')
     throw new ParseError(
-      `Expected an amount in column ${index + 1}, which is named as the amount, on line ${row?.line ?? header.line}`,
-      { type: 'line', line: row?.line ?? header.line }
+      `Expected an amount in column ${index + 1}, which is named as the amount, on line ${row?.line ?? line}`,
+      { type: 'line', line: row?.line ?? line }
     )
   }
 
@@ -414,12 +424,16 @@ export function guess(input: string | Uint8Array): Guess {
   let debit = one('debit')
   if (named !== undefined) {
     money = named
-    amount = header.cells[named].trim()
+    amount = ref(named)
   } else if (credit !== undefined && debit !== undefined) {
     money = [credit, debit]
-    amount = { credit: header.cells[credit].trim(), debit: header.cells[debit].trim() }
+    amount = { credit: ref(credit), debit: ref(debit) }
   } else {
-    let amounts = free().filter(isAmount)
+    // In a file with a header, a column without a name is never the amount, as it could as well be
+    // a balance or a fee, which would book the wrong money. The user can still map it by position.
+    let amounts = free().filter(
+      (index) => isAmount(index) && (header === null || byName.has(index))
+    )
     // Two columns of which each row fills one are money in and out: the one with minuses goes out,
     // or else the first, as in `Debit;Credit` and `Paid out,Paid in`.
     //
@@ -467,7 +481,7 @@ export function guess(input: string | Uint8Array): Guess {
       take('debit', debit)
       take('credit', credit)
       money = [credit, debit]
-      amount = { credit: header.cells[credit].trim(), debit: header.cells[debit].trim() }
+      amount = { credit: ref(credit), debit: ref(debit) }
     } else {
       // A signed amount has minuses and cents, unlike a running balance or a number that counts
       // the rows
@@ -481,7 +495,7 @@ export function guess(input: string | Uint8Array): Guess {
       if (best !== null) {
         take('amount', best.index)
         money = best.index
-        amount = header.cells[best.index].trim()
+        amount = ref(best.index)
       }
     }
   }
@@ -562,20 +576,39 @@ export function guess(input: string | Uint8Array): Guess {
   let bookingDate = one('booking_date')
   if (bookingDate === undefined) {
     throw new ParseError(
-      `Expected a column with dates in the header on line ${header.line}, which has ${header.cells.length} columns`,
-      { type: 'line', line: header.line }
+      `Expected a column with dates ${where}, which has ${cells.length} columns`,
+      { type: 'line', line }
     )
+  }
+  // A first row with an amount where the header names the amount is a transaction, not a header,
+  // and so is one with an amount anywhere and no name for the date, such as a first transaction
+  // without its date. Its amount can be the only debit, or have the other decimal mark. A name for
+  // the date that's written like one is a transaction with a date that doesn't exist, such as
+  // `31/02/2026`. Before looking for the amount, as the row can hold the only one of its column.
+  let isAmountLike = (cell: string) => isAmountIn(cell.trim(), ',') || isAmountIn(cell.trim(), '.')
+  let moneyColumns = money === undefined ? [] : typeof money === 'number' ? [money] : money
+  let dateName = cells[bookingDate].trim()
+  if (
+    header !== null &&
+    (moneyColumns.some((index) => isAmountLike(cells[index])) ||
+      DATE_FORMATS.some((format) => hasDateShape(dateName, format)) ||
+      (dateName === '' && cells.some(isAmountLike)))
+  ) {
+    throw new ParseError(`Expected a header with column names on line ${line}`, {
+      type: 'line',
+      line,
+    })
   }
   if (amount === null) {
     throw new ParseError(
-      `Expected a column with amounts in the header on line ${header.line}, which has ${header.cells.length} columns`,
-      { type: 'line', line: header.line }
+      `Expected a column with amounts ${where}, which has ${cells.length} columns`,
+      { type: 'line', line }
     )
   }
 
   let name = (role: Role) => {
     let index = one(role)
-    return index === undefined ? undefined : header.cells[index].trim()
+    return index === undefined ? undefined : ref(index)
   }
   let columns: Columns = { booking_date: name('booking_date')!, amount }
   for (let role of [
@@ -596,7 +629,7 @@ export function guess(input: string | Uint8Array): Guess {
     if (value !== undefined) columns[role] = value
   }
   let address = found.get('counterparty_address')
-  if (address) columns.counterparty_address = address.map((index) => header.cells[index].trim())
+  if (address) columns.counterparty_address = address.map(ref)
 
   // Every date column has to read with the same format
   let formats = DATE_FORMATS.filter((format) =>
@@ -606,7 +639,7 @@ export function guess(input: string | Uint8Array): Guess {
   )
   if (formats.length === 0) {
     throw new ParseError(
-      `Expected the columns ${quote(name('booking_date')!)} and ${quote(name('value_date')!)} to have dates in the same format`,
+      `Expected the columns ${label(name('booking_date')!)} and ${label(name('value_date')!)} to have dates in the same format`,
       null
     )
   }
@@ -627,7 +660,13 @@ export function guess(input: string | Uint8Array): Guess {
   }
   if (!decimal.certain) assumed.push('decimal')
 
-  return { options: { delimiter, decimal: decimal.mark, date, columns }, assumed }
+  let options: Options = { delimiter, decimal: decimal.mark, date, columns }
+  // A column by its position counts in the header that was guessed, and a line above the header can
+  // have the same names, so `parse` is told the header's line instead of finding another one
+  if (header === null || header.line > 1 || Object.values(columns).some(hasPosition)) {
+    options.header = header?.line ?? null
+  }
+  return { options, assumed }
 }
 
 // The delimiter and the number of fields of the rows that hold the most fields together. The
@@ -661,20 +700,25 @@ function guessLayout(text: string) {
 
   let { delimiter, rows, width } = best
   let at = rows.findIndex((row) => row.cells.length === width)
-  let header = rows[at]
-  let isData = header.cells.some((cell) =>
+  let first = rows[at]
+  // A first row with a date is a transaction, so the file has no header. Its rows then have to start
+  // on the first line, as `parse` reads every row of a file without a header.
+  let isData = first.cells.some((cell) =>
     DATE_FORMATS.some((format) => isDateIn(cell.trim(), format))
   )
-  if (isData)
-    throw new ParseError(`Expected a header with column names on line ${header.line}`, {
+  // Blank lines above the rows don't count, as `parse` leaves them out
+  let above = rows.slice(0, at).some((row) => row.cells.some((cell) => cell.trim() !== ''))
+  if (isData && above)
+    throw new ParseError(`Expected a header with column names on line ${first.line}`, {
       type: 'line',
-      line: header.line,
+      line: first.line,
     })
+  let header = isData ? null : first
 
   let body = rows
-    .slice(at + 1)
+    .slice(isData ? at : at + 1)
     .filter((row) => row.cells.length === width && row.cells.some((cell) => cell.trim() !== ''))
-  return { delimiter, header, body }
+  return { delimiter, header, body, width }
 }
 
 // The last mark in an amount is its decimal mark when the other one comes before it, or when it's
@@ -770,6 +814,11 @@ function hasLongYear(value: string, { separator }: DateFormat) {
 // Only digits and the format's 2 separators can be a date, which is checked first for the same
 // reason
 function isDateIn(value: string, format: DateFormat) {
+  return hasDateShape(value, format) && reads(() => parseDate(value, format))
+}
+
+// Written like a date, even one that doesn't exist, such as `31/02/2026`
+function hasDateShape(value: string, format: DateFormat) {
   let separator = format.separator.charCodeAt(0)
   let separators = 0
   for (let i = 0; i < value.length; i++) {
@@ -777,7 +826,19 @@ function isDateIn(value: string, format: DateFormat) {
     if (code === separator) separators++
     else if (!isDigit(code)) return false
   }
-  return separators === 2 && reads(() => parseDate(value, format))
+  return separators === 2
+}
+
+// How an error names a column: its name in quotes, or its position counted from 1
+function label(column: Column) {
+  return typeof column === 'string' ? quote(column) : `${column + 1}`
+}
+
+function hasPosition(value: Columns[keyof Columns]): boolean {
+  if (value === undefined || typeof value === 'string') return false
+  if (typeof value === 'number') return true
+  if (Array.isArray(value)) return value.some(hasPosition)
+  return hasPosition(value.credit) || hasPosition(value.debit)
 }
 
 // Lowercase and without accents, so `Libellé` reads as `libelle`. NFD writes an accented letter as

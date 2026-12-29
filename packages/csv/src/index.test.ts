@@ -371,6 +371,12 @@ describe('parse with columns by position', () => {
     expect(() => parse(csv, { ...options, columns })).toThrow(parseError(message))
   })
 
+  it('throws on an empty file, that it has no header on line 1', () => {
+    expect(() => parse('', { ...options, columns: { booking_date: 0, amount: 1 } })).toThrow(
+      parseError('Expected a row that starts on line 1 as the header')
+    )
+  })
+
   it.each([-1, 1.5, Number.NaN])('throws a plain error on a position of %d', (position) => {
     let read = () =>
       parse('Datum;Bedrag\n', { ...options, columns: { booking_date: 0, amount: position } })
@@ -382,7 +388,101 @@ describe('parse with columns by position', () => {
   })
 })
 
+describe('parse with the line of the header', () => {
+  it('reads the header on the line given, with every row above it in the preamble', () => {
+    // The first line has every name too, which is how the header is found without the option
+    let csv = 'Datum;Bedrag\nVan;tot\nDatum;Bedrag\n3/01/2026;-2,50\n'
+
+    let { preamble, header, transactions } = parse(csv, { ...options, header: 3 })
+
+    expect(preamble).toEqual([
+      ['Datum', 'Bedrag'],
+      ['Van', 'tot'],
+    ])
+    expect(header).toEqual(['Datum', 'Bedrag'])
+    expect(transactions.map(({ line, amount }) => ({ line, amount }))).toEqual([
+      { line: 4, amount: -2500 },
+    ])
+  })
+
+  it('reads a file without a header from its first line, by position', () => {
+    let csv = '\n3/01/2026;-2,50;Koffie\n4/01/2026;1,00;Terug\n'
+
+    let { preamble, header, transactions } = parse(csv, {
+      ...options,
+      header: null,
+      columns: { booking_date: 0, amount: 1, description: 2 },
+    })
+
+    expect(preamble).toEqual([])
+    expect(header).toEqual([])
+    expect(
+      transactions.map(({ line, amount, description }) => ({ line, amount, description }))
+    ).toEqual([
+      { line: 2, amount: -2500, description: 'Koffie' },
+      { line: 3, amount: 1000, description: 'Terug' },
+    ])
+  })
+
+  it.each([
+    [
+      'Datum;Bedrag\n3/01/2026;1\n',
+      { header: 3 },
+      'Expected a row that starts on line 3 as the header',
+    ],
+    // Line 2 is inside the quoted field of the row on line 1
+    [
+      '"Da\ntum";Bedrag\n3/01/2026;1\n',
+      { header: 2 },
+      'Expected a row that starts on line 2 as the header',
+    ],
+    ['Info\nDatum;Bedrag\n', { header: 1 }, 'Expected a column "Datum" in the header on line 1'],
+    [
+      '3/01/2026;1\n4/01/2026;1;x\n',
+      { header: null, columns: { booking_date: 0, amount: 1 } },
+      'Expected 2 fields, got 3 on line 2',
+    ],
+    [
+      '3/01/2026;1\n',
+      { header: null, columns: { booking_date: 0, amount: 2 } },
+      'Expected a column 3 on line 1, which has 2 columns',
+    ],
+  ] as const)('throws on %j with %j', (csv, given, message) => {
+    expect(() => parse(csv, { ...options, ...given })).toThrow(parseError(message))
+  })
+
+  it.each([
+    [
+      { header: null },
+      'Expected every column to be a position in a file without a header, got "Datum"',
+    ],
+    [{ header: 0 }, "Expected the header's line to be a whole number from 1, got 0"],
+    [{ header: 1.5 }, "Expected the header's line to be a whole number from 1, got 1.5"],
+  ] as const)('throws a plain error on %j', (given, message) => {
+    let read = () => parse('Datum;Bedrag\n', { ...options, ...given })
+
+    expect(read).toThrow(message)
+    expect(read).not.toThrow(ParseError)
+  })
+})
+
 describe('guess', () => {
+  it('reads a file without a header by position, from its first line', () => {
+    let csv = '13/01/2026;-12,50;Bakkerij Peeters;EUR\n14/01/2026;2.000,00;Loon januari;EUR\n'
+
+    let { options } = guess(csv)
+
+    expect(options).toMatchObject({
+      header: null,
+      decimal: ',',
+      columns: { booking_date: 0, amount: 1, description: 2, currency: 3 },
+    })
+    expect(parse(csv, options).transactions.map(({ line, amount }) => ({ line, amount }))).toEqual([
+      { line: 1, amount: -12500 },
+      { line: 2, amount: 2000000 },
+    ])
+  })
+
   it('reads the columns of an export it has no preset for', () => {
     let csv = [
       'Rekening;Boekingsdatum;Valutadatum;Bedrag;Saldo;Munt;Tegenpartij;Naam van de tegenpartij;Straat en nummer;Postcode en gemeente;Mededeling',
@@ -513,12 +613,100 @@ describe('guess', () => {
     expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([12_500, -3_100])
   })
 
-  it('leaves out the columns whose name another one has, which parse can not refer to', () => {
+  it('leaves out the columns whose name another one has, as the name says what but not which', () => {
     let csv = 'Datum;Bedrag;Omschrijving;Omschrijving\n24/12/2026;1,00;Koffie;Thee\n'
     let { options } = guess(csv)
 
     expect(options.columns).toEqual({ booking_date: 'Datum', amount: 'Bedrag' })
     expect(parse(csv, options).transactions[0].amount).toBe(1000)
+  })
+
+  it('reads a column without a name by its values, and by its position', () => {
+    let csv = 'Datum;Bedrag;\n24/12/2026;1,00;Koffie met melk\n'
+    let { options } = guess(csv)
+
+    expect(options).toMatchObject({
+      header: 1,
+      columns: { booking_date: 'Datum', amount: 'Bedrag', description: 2 },
+    })
+    expect(parse(csv, options).transactions[0].description).toBe('Koffie met melk')
+  })
+
+  it('never reads an amount from a column whose name another one has, such as one of two balances', () => {
+    let csv = 'Date;Balance;Balance;X\n13/01/2026;-300,00;200,00;1,00\n'
+
+    expect(guess(csv).options.columns.amount).toBe('X')
+  })
+
+  it('reads the amount from a named column, also next to a column without a name', () => {
+    let csv = 'Date;X;\n13/01/2026;1,00;12,99\n14/01/2026;2,00;-54,00\n'
+
+    expect(guess(csv).options.columns.amount).toBe('X')
+  })
+
+  it('never lets a column without a name settle the decimal mark in a file with a header', () => {
+    let { options, assumed } = guess('Date;Amount;\n13/01/2026;1.500;12.34\n')
+
+    expect(options.decimal).toBe(',')
+    expect(assumed).toContain('decimal')
+  })
+
+  it.each([
+    ['Date;;Description\n13/01/2026;-12.50;Coffee\n14/01/2026;2,000.00;Salary\n', 1, 3],
+    ['Account BE68539007547034\n;;\n13/01/2026;-12.50;Coffee\n14/01/2026;20.00;Salary\n', 2, 3],
+    ['Date;;Description\n13/01/2026;-12,50;Coffee\n14/01/2026;2.000,00;Salary\n', 1, 3],
+    ['Date;;Balance\n13/01/2026;-12.50;1000\n14/01/2026;20.00;1020\n', 1, 3],
+    // Columns named after nothing it knows, next to columns without a name with amounts
+    ['Date;X;;\n13/01/2026;Coffee;12.34;-5.00\n14/01/2026;Tea;1.50;-2.00\n', 1, 4],
+  ])(
+    'never reads the amount from a column without a name in a file with a header, in %j',
+    (csv, line, columns) => {
+      // It could as well be a balance or a fee, so the user maps it by its position
+      expect(() => guess(csv)).toThrow(
+        parseError(
+          `Expected a column with amounts in the header on line ${line}, which has ${columns} columns`
+        )
+      )
+    }
+  )
+
+  it('gives the line of a header after blank lines', () => {
+    expect(guess('\nDatum;Bedrag\n13/01/2026;-12,50\n').options.header).toBe(2)
+  })
+
+  it.each([
+    // The first transaction has no date, which makes its row look like column names
+    [';1,00\n14/01/2026;2,00\n', 1],
+    ['Van 1/01 tot 31/01\n;1,00\n14/01/2026;2,00\n', 2],
+    // The only debit, in a file of credits and debits
+    [';10,00;\n14/01/2026;;2,00\n15/01/2026;;3,00\n', 1],
+    // An amount with the other decimal mark
+    [';1.25\n14/01/2026;2,00\n', 1],
+    // A date that doesn't exist, so the row reads as names, and the only debit
+    ['31/02/2026;10,00;\n14/01/2026;;2,00\n15/01/2026;;3,00\n', 1],
+  ])('throws on a header whose amount column holds an amount, on %j', (csv, line) => {
+    expect(() => guess(csv)).toThrow(
+      parseError(`Expected a header with column names on line ${line}`)
+    )
+  })
+
+  it.each([
+    'Date\nDate;Bedrag;\n13/01/2026;1,00;Koffie\n',
+    'Datum;Bedrag\nDatum;Bedrag;Omschrijving\n13/01/2026;-12,50;Koffie\n',
+  ])('gives the line of the header when a column is a position, for %j', (csv) => {
+    let { options } = guess(csv)
+
+    expect(options.header).toBe(2)
+    expect(parse(csv, options).transactions[0]).toMatchObject({ line: 3, description: 'Koffie' })
+  })
+
+  it('reads a file without a header after blank lines', () => {
+    let csv = '\n\n13/01/2026;-12,50;Koffie\n14/01/2026;5,00;Thee\n'
+
+    let { options } = guess(csv)
+
+    expect(options.header).toBeNull()
+    expect(parse(csv, options).transactions.map((row) => row.line)).toEqual([3, 4])
   })
 
   it('reads the dates and the amount from columns that fill every row, which parse requires', () => {
@@ -838,7 +1026,11 @@ describe('guess', () => {
       'Datum;Bedrag\n01/02/2026;1\n'.replaceAll(';', ''),
       'Expected a CSV file with at least two columns',
     ],
-    ['01/02/2026;1,00\n02/02/2026;2,00\n', 'Expected a header with column names on line 1'],
+    // Rows without a header can only be read from the first line
+    [
+      'Van 01/01/2026 tot 31/01/2026\n01/02/2026;1,00\n02/02/2026;2,00\n',
+      'Expected a header with column names on line 2',
+    ],
     [
       'Wanneer;Wat\nmorgen;koffie\n',
       'Expected a column with dates in the header on line 1, which has 2 columns',

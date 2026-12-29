@@ -702,6 +702,47 @@ it('reads a credit as itself and a debit as negative, and zero as 0', async () =
   )
 })
 
+function withDecimals(amount: string) {
+  return amount.includes(',') ? amount : `${amount},00`
+}
+
+it('guesses a file without a header and reads every row of it, the first one too', async () => {
+  await fc.assert(
+    fc.property(
+      fc.shuffledSubarray(['date', 'amount', 'text'] as const, { minLength: 3, maxLength: 3 }),
+      fc.array(
+        fc.record({ date, amount: fc.integer({ min: -(10 ** 9), max: 10 ** 9 }), text: words }),
+        { minLength: 1, maxLength: 8 }
+      ),
+      (order, rows) => {
+        let cell = (row: (typeof rows)[number], kind: (typeof order)[number]) =>
+          kind === 'date'
+            ? formatDate(row.date, { order: 'DMY', separator: '/' }, true)
+            : kind === 'amount'
+              ? // With a decimal mark, as a signed amount has
+                withDecimals(formatAmount(row.amount, ',', '.', false))
+              : row.text
+        let text = write(
+          rows.map((row) => order.map((kind) => cell(row, kind))),
+          ';',
+          [false],
+          '\n'
+        )
+
+        let { options } = guess(text)
+        let { transactions } = parse(text, options)
+
+        expect(options.header).toBeNull()
+        expect(
+          transactions.map(({ line, booking_date, amount }) => ({ line, booking_date, amount }))
+        ).toEqual(
+          rows.map((row, i) => ({ line: i + 1, booking_date: row.date.iso, amount: row.amount }))
+        )
+      }
+    )
+  )
+})
+
 it('reads a column by its position as it reads it by its name', async () => {
   let names = ['Datum', 'Bedrag', 'Info', 'Naam', 'Munt'] as const
   await fc.assert(
