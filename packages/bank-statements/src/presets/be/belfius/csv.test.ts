@@ -1,3 +1,5 @@
+import { parseError } from '@robinmalfait/bank-statement-core/testing'
+import { read } from '@robinmalfait/bank-statements'
 import { parse } from '@robinmalfait/csv-parser'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -71,5 +73,85 @@ describe('unverified: no real export has confirmed these columns yet', () => {
         structured_communication: null,
       },
     ])
+  })
+
+  describe('reads the balance above the header as the closing balance', () => {
+    let file = readFileSync(new URL('./samples/belfius.csv', import.meta.url), 'latin1')
+
+    it('with its date, without its time', () => {
+      let { preset, statements } = read(file)
+
+      expect(preset?.id).toBe('be/belfius/csv')
+      expect(statements?.map((statement) => statement.closing_balance)).toEqual([
+        { amount: 1234560, currency: 'EUR', date: '2026-01-31' },
+      ])
+    })
+
+    it('below zero', () => {
+      let { statements } = read(
+        file
+          .replace('Laatste saldo;1.234,56 EUR', 'Laatste saldo;-56,78 EUR')
+          .replace(';31/01/2026 10:00:00', ';2/02/2026 23:59:59')
+      )
+
+      expect(statements?.[0].closing_balance).toEqual({
+        amount: -56780,
+        currency: 'EUR',
+        date: '2026-02-02',
+      })
+    })
+
+    it('as none when the file leaves it empty', () => {
+      let { statements } = read(
+        file
+          .replace('Laatste saldo;1.234,56 EUR', 'Laatste saldo;')
+          .replace(';31/01/2026 10:00:00', ';')
+      )
+
+      expect(statements?.[0].closing_balance).toBeNull()
+    })
+
+    it.each([
+      [
+        'Laatste saldo;1.234,56 EUR',
+        'Laatste saldo;1.234,56',
+        'Expected an amount and a currency after "Laatste saldo" above the header, got "1.234,56"',
+      ],
+      [
+        'Laatste saldo;1.234,56 EUR',
+        'Laatste saldo;1.234,5x EUR',
+        'Expected an amount and a currency after "Laatste saldo" above the header, got "1.234,5x EUR"',
+      ],
+      [
+        'Laatste saldo;1.234,56 EUR',
+        'Laatste saldo;',
+        'Expected an amount and a currency after "Laatste saldo" above the header, got ""',
+      ],
+      [
+        ';31/01/2026 10:00:00',
+        ';31/01/2026',
+        'Expected a date and a time after "Datum/uur van het laatste saldo" above the header, got "31/01/2026"',
+      ],
+      [
+        ';31/01/2026 10:00:00',
+        ';31/02/2026 10:00:00',
+        'Expected a date and a time after "Datum/uur van het laatste saldo" above the header, got "31/02/2026 10:00:00"',
+      ],
+      [
+        'Laatste saldo;1.234,56 EUR',
+        'Laatste saldo;1.234,56 USD',
+        'Expected the balance above the header in the currency of the rows, got USD',
+      ],
+    ])('and throws when %s is %s', (search, replace, message) => {
+      expect(() => read(file.replace(search, replace))).toThrowError(parseError(message))
+    })
+
+    it('and throws when the rows have more than one account', () => {
+      let rows = file.replace('BE14 0631 2345 6783;26/01/2026', 'BE68 5390 0754 7034;26/01/2026')
+
+      expect(() => read(rows)).toThrowError(
+        parseError('Expected one account with the balance above the header, got 2')
+      )
+    })
   })
 })

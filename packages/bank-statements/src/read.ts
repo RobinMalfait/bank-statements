@@ -274,7 +274,7 @@ function readCsv(
       checks: [],
       problems: [],
       parsed: best.table,
-      ...toStatements(best.table, options),
+      ...toStatements(best.table, options, best.preset),
     }
   }
 
@@ -311,13 +311,13 @@ function readCsv(
     checks: [],
     problems: [],
     parsed: table,
-    ...toStatements(table, options),
+    ...toStatements(table, options, null),
   }
 }
 
 // A CSV export of only a header has no statements, because banks export that for a period without
 // transactions
-function toStatements(table: csv.Table, { account, currency }: ReadOptions) {
+function toStatements(table: csv.Table, { account, currency }: ReadOptions, preset: Preset | null) {
   let needs: ('account' | 'currency')[] = []
   if (account === undefined && table.transactions.some((row) => row.account === null)) {
     needs.push('account')
@@ -326,7 +326,28 @@ function toStatements(table: csv.Table, { account, currency }: ReadOptions) {
     needs.push('currency')
   }
   if (needs.length > 0) return { statements: null, needs }
-  return { statements: csv.toStatements(table, { account, currency }), needs }
+  let statements = csv.toStatements(table, { account, currency })
+
+  let balance = preset?.closingBalance?.(table) ?? null
+  if (balance !== null && statements.length > 0) {
+    // The file doesn't say which account a balance above the header belongs to
+    if (statements.length > 1) {
+      throw new ParseError(
+        `Expected one account with the balance above the header, got ${statements.length}`,
+        null
+      )
+    }
+    let [statement] = statements
+    if (statement.account.currency !== balance.currency) {
+      throw new ParseError(
+        `Expected the balance above the header in the currency of the rows, got ${balance.currency}`,
+        null
+      )
+    }
+    statement.closing_balance = balance
+  }
+
+  return { statements, needs }
 }
 
 // Whether one of the first lines is the header. Banks don't quote a delimiter or a line break in

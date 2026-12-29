@@ -5,8 +5,10 @@ in Finance OS's importer.
 
 What we expect: `;` as delimiter, a decimal comma, dates as `DD/MM/YYYY`, Windows-1252 and CRLF. A
 block of the filters used for the export comes above the header, with `Laatste saldo` and its date
-in it. That's the balance at the time of the export, and stays in `preamble` until the shared
-statements can carry it.
+in it. That's the balance at the time of the export: `read` makes it the statement's
+`closing_balance`, with the day of `Datum/uur van het laatste saldo`. Its time stays in `preamble`.
+With both lines empty there's no balance, and with the rows of several accounts `read` throws, as
+the file doesn't say whose balance it is.
 
 Open:
 
