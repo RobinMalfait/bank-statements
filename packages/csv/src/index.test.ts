@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
-import { decode, guess, parse, toStatements, type Options } from '.'
+import { decode, guess, parse, readRows, toStatements, type Options } from '.'
 
 let options: Options = {
   delimiter: ';',
@@ -8,6 +8,23 @@ let options: Options = {
   date: { order: 'DMY', separator: '/' },
   columns: { booking_date: 'Datum', amount: 'Bedrag' },
 }
+
+describe('readRows', () => {
+  it('reads Windows-1252 bytes as parse does, and only the first rows it is asked for', () => {
+    // `Café` in Windows-1252, which isn't valid UTF-8
+    let bytes = new Uint8Array(
+      [...'Naam;Bedrag\nCaf']
+        .map((c) => c.charCodeAt(0))
+        .concat([0xe9, 0x3b, 0x31, 0x0a, 0x78, 0x0a])
+    )
+
+    expect(readRows(bytes, ';', 2)).toEqual([
+      { line: 1, cells: ['Naam', 'Bedrag'] },
+      { line: 2, cells: ['Café', '1'] },
+    ])
+    expect(readRows(bytes, ';')).toHaveLength(3)
+  })
+})
 
 describe('parse', () => {
   it('reads every mapped column', () => {

@@ -28,6 +28,18 @@ The parser throws instead of guessing: on a date or an amount it can't read, a r
 number of fields than the header, or a quote where RFC 4180 doesn't allow one. The error says the
 column and the line, such as `Expected a date like DD/MM/YYYY, got "30/02/2026" in column "Datum" on line 2`.
 
+## Rows
+
+`readRows` splits a file into its rows the way `parse` does, each with the 1-based line it starts on,
+for an app that shows the file, such as a screen where the user picks the columns. It takes the text
+or the bytes and a delimiter, and throws the same errors on a broken quote or line end. A third
+argument reads only the first rows.
+
+```ts
+let rows = readRows(bytes, ';', 20)
+rows[0] // { line: 1, cells: ['Datum', 'Bedrag', 'Omschrijving'] }
+```
+
 ## Columns
 
 | Column                     | Value                                                             |

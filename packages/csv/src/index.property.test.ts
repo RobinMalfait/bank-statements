@@ -2,7 +2,16 @@ import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 import { ParseError } from '@robinmalfait/bank-statement-core'
 import { parseError } from '@robinmalfait/bank-statement-core/testing'
-import { decode, guess, parse, toStatements, type Columns, type DateFormat, type Options } from '.'
+import {
+  decode,
+  guess,
+  parse,
+  readRows,
+  toStatements,
+  type Columns,
+  type DateFormat,
+  type Options,
+} from '.'
 
 // Writes a file the way RFC 4180 describes it, independent of the reader: a field that holds the
 // delimiter, a quote or a line break is quoted, and a quote inside it doubled. Other fields are
@@ -118,6 +127,12 @@ it('reads back every field that was written, on the line it starts on', async ()
         expect(table.transactions.map((row) => row.cells)).toEqual(rows)
         expect(table.transactions.map((row) => row.line)).toEqual(
           startLines(text, newline, rows.length + 1).slice(1)
+        )
+
+        // The rows an app shows, split the same way
+        let lines = startLines(text, newline, rows.length + 1)
+        expect(readRows((bom ? '﻿' : '') + text, delimiter)).toEqual(
+          [header, ...rows].map((cells, i) => ({ line: lines[i], cells }))
         )
       }
     )
