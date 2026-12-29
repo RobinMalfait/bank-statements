@@ -539,7 +539,12 @@ it('reads the decimal mark from the amounts, whatever the other columns hold', a
         let text = write(
           [
             ['Datum', 'Bedrag', name],
-            ...written.map((row) => ['13/01/2026', row.amount, row.other]),
+            // A value date like `2.3.00` reads as one, so the booking date has its format
+            ...written.map((row) => [
+              name === 'Valutadatum' ? '13.01.2026' : '13/01/2026',
+              row.amount,
+              row.other,
+            ]),
           ],
           ';',
           // Quoted, so the commas in them don't read as the delimiter
