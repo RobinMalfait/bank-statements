@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `readRows`, which splits a file into its rows the way `parse` does, with the line each starts on
+- A column in `columns` can be its position, counted from 0, for a header without a name for it or with the same name twice
 
 ## [1.1.2] - 2026-12-29
 

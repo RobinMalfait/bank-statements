@@ -606,7 +606,7 @@ export function guess(input: string | Uint8Array): Guess {
   )
   if (formats.length === 0) {
     throw new ParseError(
-      `Expected the columns ${quote(columns.booking_date)} and ${quote(columns.value_date!)} to have dates in the same format`,
+      `Expected the columns ${quote(name('booking_date')!)} and ${quote(name('value_date')!)} to have dates in the same format`,
       null
     )
   }

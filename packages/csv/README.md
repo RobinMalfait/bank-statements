@@ -63,6 +63,15 @@ rows[0] // { line: 1, cells: ['Datum', 'Bedrag', 'Omschrijving'] }
 With `{ credit, debit }`, each row fills one of the two. A debit is money that went out, whether
 it's written with a minus or without.
 
+A column is its name in the header, or its position counted from 0, for a header that has no name
+for it or the same name twice. A position counts in the header row, which is still the first row
+with every name that `columns` has, or the first row of the file when every column is a position.
+An error names such a column by its position counted from 1, as `in column 3 on line 2`.
+
+```ts
+parse(bytes, { ...options, columns: { booking_date: 'Datum', amount: 'Bedrag', description: 2 } })
+```
+
 ## Statements
 
 `toStatements` maps the rows to the `Statement` and `Transaction` types of
