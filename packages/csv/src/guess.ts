@@ -741,6 +741,20 @@ export function guess(input: string | Uint8Array, given: Given = {}): Guess {
   return { options, assumed }
 }
 
+export type Layout = {
+  delimiter: Delimiter
+  // The line of the header, or `null` for a file without one
+  header: number | null
+}
+
+// How to split a file into its rows and which of them is the header, which `guess` works out
+// first. An app can show the rows with it when `guess` finds no date or amount among them.
+export function guessLayout(input: string | Uint8Array, given: Given = {}): Layout {
+  checkLines(given)
+  let { delimiter, header } = findLayout(toText(input), given)
+  return { delimiter, header: header?.line ?? null }
+}
+
 // The delimiter and the number of fields of the rows that hold the most fields together. The
 // header is the first of those rows, so the summary some banks write above it is left out, even
 // when it has more lines than the table, as Belfius's filters can. What the app gives is taken as

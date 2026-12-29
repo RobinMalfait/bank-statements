@@ -183,6 +183,18 @@ a row, and a line to skip has to start a row below the header, as `parse` requir
 let { options } = guess(bytes, { delimiter: ';', skip: [7] })
 ```
 
+`guessLayout` gives only the `delimiter` and the `header` line, which `guess` works out first. It
+reads a file whose columns `guess` can't find, such as one with an amount without a name, so an app
+can still show its rows with `readRows` and let the user map the columns. It takes the same
+`given`. Besides a file it can't read as CSV, such as a quote that's never closed, it throws only on
+a file with fewer than two columns, a header it can't find, rows of a file without a header below
+other lines, or a line to skip that starts no row below the header.
+
+```ts
+let layout = guessLayout(bytes)
+let rows = readRows(bytes, layout.delimiter)
+```
+
 ## Specification
 
 [RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),
