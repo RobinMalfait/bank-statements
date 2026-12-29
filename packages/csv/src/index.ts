@@ -48,11 +48,16 @@ export type Options = {
   decimal: DecimalMark
   date: DateFormat
   columns: Columns
+  // The line the header starts on, counted from 1, or `null` for a file without one, which needs
+  // every column by its position. Without it, the header is the first row with every name in
+  // `columns`.
+  header?: number | null
 }
 
 export type Table = {
   // The lines above the header, such as the filters and the balance that Belfius writes there
   preamble: string[][]
+  // Empty for a file without a header
   header: string[]
   transactions: Transaction[]
 }
@@ -85,7 +90,7 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   let { columns } = options
   let reader = new RowReader(toText(input), options.delimiter)
 
-  // The header is found by the names, so a position counts from the first row with all of them
+  // Without the `header` option, the names find the header: the first row with all of them
   let names: string[] = []
   let add = (column: Column) => {
     if (typeof column === 'string') names.push(column)
@@ -104,32 +109,46 @@ export function parse(input: string | Uint8Array, options: Options): Table {
       add(value.debit)
     }
   }
-  let preamble: string[][] = []
-  let headerRow: Row | null
-  while (true) {
-    headerRow = reader.next()
-    if (headerRow === null) break
-    // A set, so a wide header isn't searched once for every column name
-    let cells = new Set(headerRow.cells.map((cell) => cell.trim()))
-    if (names.every((name) => cells.has(name))) break
-    preamble.push(headerRow.cells)
-  }
-  if (headerRow === null) {
-    throw new ParseError(
-      `Expected a header with the columns ${names.map((name) => `"${name}"`).join(', ')}`,
-      null
+  if (options.header === null && names.length > 0) {
+    throw new Error(
+      `Expected every column to be a position in a file without a header, got "${names[0]}"`
     )
   }
-  let header = headerRow.cells.map((cell) => cell.trim())
+  if (
+    typeof options.header === 'number' &&
+    (!Number.isInteger(options.header) || options.header < 1)
+  ) {
+    throw new Error(`Expected the header's line to be a whole number from 1, got ${options.header}`)
+  }
+
+  let preamble: string[][] = []
+  let headerRow =
+    options.header === null
+      ? null
+      : // Without a name to find it by, the header is the first row
+        findHeader(reader, names, options.header ?? (names.length === 0 ? 1 : undefined), preamble)
+  let header = headerRow?.cells.map((cell) => cell.trim()) ?? []
 
   // A value that doesn't read only throws once every row is read, so a file that breaks as CSV
   // further down throws that error instead, as it did when every row was read first
   let failure: { error: unknown } | null = null
-  let column: ColumnIndexes | null = null
-  try {
-    column = indexColumns(columns, header, headerRow.line)
-  } catch (error) {
-    failure = { error }
+  // Every row has as many fields as the header, or without one, as the first row with a value
+  let layout: { column: ColumnIndexes; width: number } | null = null
+  if (headerRow !== null) {
+    try {
+      layout = {
+        column: indexColumns(
+          columns,
+          header,
+          header.length,
+          `in the header on line ${headerRow.line}`,
+          headerRow.line
+        ),
+        width: header.length,
+      }
+    } catch (error) {
+      failure = { error }
+    }
   }
 
   // A year of exports has a few hundred days on thousands of rows, so each day is parsed once
@@ -138,7 +157,15 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   for (let row = reader.next(); row !== null; row = reader.next()) {
     if (failure !== null) continue
     try {
-      let transaction = readTransaction(row, column!, header, options, dates)
+      if (layout === null) {
+        if (isBlank(row.cells)) continue
+        let width = row.cells.length
+        layout = {
+          column: indexColumns(columns, header, width, `on line ${row.line}`, row.line),
+          width,
+        }
+      }
+      let transaction = readTransaction(row, layout.column, layout.width, options, dates)
       if (transaction !== null) transactions.push(transaction)
     } catch (error) {
       failure = { error }
@@ -149,11 +176,54 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   return { preamble, header, transactions }
 }
 
+// The row on the line given, or the first row with every name, with the rows above it in `preamble`
+function findHeader(
+  reader: RowReader,
+  names: string[],
+  line: number | undefined,
+  preamble: string[][]
+): Row {
+  for (let row = reader.next(); row !== null; row = reader.next()) {
+    if (line === undefined) {
+      // A set, so a wide header isn't searched once for every column name
+      let cells = new Set(row.cells.map((cell) => cell.trim()))
+      if (names.every((name) => cells.has(name))) return row
+    } else if (row.line === line) {
+      return row
+    } else if (row.line > line) {
+      break
+    }
+    preamble.push(row.cells)
+  }
+
+  if (line !== undefined) {
+    throw new ParseError(`Expected a row that starts on line ${line} as the header`, {
+      type: 'line',
+      line,
+    })
+  }
+  throw new ParseError(
+    `Expected a header with the columns ${names.map((name) => `"${name}"`).join(', ')}`,
+    null
+  )
+}
+
+function isBlank(cells: string[]) {
+  return cells.every((cell) => cell.trim() === '')
+}
+
 // `label` is how an error names the column: its name in quotes, or its position counted from 1
 type Indexed = { label: string; index: number }
 type ColumnIndexes = ReturnType<typeof indexColumns>
 
-function indexColumns(columns: Columns, header: string[], headerLine: number) {
+// `where` says where the columns are, `in the header on line 3` or, without a header, `on line 1`
+function indexColumns(
+  columns: Columns,
+  header: string[],
+  width: number,
+  where: string,
+  line: number
+) {
   // Each name's first column, and whether another column has it too, read once for every column
   let first = new Map<string, number>()
   let repeated = new Set<string>()
@@ -164,21 +234,26 @@ function indexColumns(columns: Columns, header: string[], headerLine: number) {
 
   function indexOf(column: Column): Indexed {
     if (typeof column === 'number') {
-      if (column >= header.length) {
+      if (column >= width) {
         throw new ParseError(
-          `Expected a column ${column + 1} in the header on line ${headerLine}, which has ${header.length} columns`,
-          { type: 'line', line: headerLine }
+          `Expected a column ${column + 1} ${where}, which has ${width} columns`,
+          { type: 'line', line }
         )
       }
       return { label: `${column + 1}`, index: column }
     }
     if (repeated.has(column)) {
-      throw new ParseError(`Expected one column "${column}", got several on line ${headerLine}`, {
+      throw new ParseError(`Expected one column "${column}", got several on line ${line}`, {
         type: 'line',
-        line: headerLine,
+        line,
       })
     }
-    return { label: `"${column}"`, index: first.get(column) ?? -1 }
+    let index = first.get(column)
+    // Only a header on the line given can miss a name
+    if (index === undefined) {
+      throw new ParseError(`Expected a column "${column}" ${where}`, { type: 'line', line })
+    }
+    return { label: `"${column}"`, index }
   }
 
   function optional(column: Column | undefined): Indexed | null {
@@ -211,15 +286,15 @@ function indexColumns(columns: Columns, header: string[], headerLine: number) {
 function readTransaction(
   { line, cells }: Row,
   column: ColumnIndexes,
-  header: string[],
+  width: number,
   options: Options,
   dates: Map<string, string>
 ): Transaction | null {
   // Exports end with, or separate their sections by, lines without any value
-  if (cells.every((cell) => cell.trim() === '')) return null
+  if (isBlank(cells)) return null
 
-  if (cells.length !== header.length) {
-    throw new ParseError(`Expected ${header.length} fields, got ${cells.length} on line ${line}`, {
+  if (cells.length !== width) {
+    throw new ParseError(`Expected ${width} fields, got ${cells.length} on line ${line}`, {
       type: 'line',
       line,
     })

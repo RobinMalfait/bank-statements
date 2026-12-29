@@ -21,7 +21,7 @@ as Windows-1252 otherwise, which older Belgian exports use. A byte order mark is
 The file is read as [RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt) describes it, with any of
 `;`, `,`, tab or `|` as delimiter, and lines ending in CRLF, LF or a CR alone, as KBC exports them.
 A file whose first line ends with a CR alone has to end every line that way. The header is the
-first row that has every column `columns` names, so the lines some banks write above it end up in
+first row that has every column `columns` names, unless the `header` option gives its line, so the lines some banks write above it end up in
 `preamble`. Every field of a row is in its `cells`, also those of columns that `columns` doesn't name.
 
 The parser throws instead of guessing: on a date or an amount it can't read, a row with a different
@@ -65,11 +65,21 @@ it's written with a minus or without.
 
 A column is its name in the header, or its position counted from 0, for a header that has no name
 for it or the same name twice. A position counts in the header row, which is still the first row
-with every name that `columns` has, or the first row of the file when every column is a position.
+with every name that `columns` has, or the first row of the file when every column is a position,
+unless `header` gives its line.
 An error names such a column by its position counted from 1, as `in column 3 on line 2`.
 
 ```ts
 parse(bytes, { ...options, columns: { booking_date: 'Datum', amount: 'Bedrag', description: 2 } })
+```
+
+`header` gives the line the header starts on, counted from 1, with every row above it in
+`preamble`. `null` says the file has no header: every row from the first line is a transaction,
+every column has to be a position, every row has as many fields as the first, and `header` in the
+result is empty.
+
+```ts
+parse(bytes, { ...options, header: null, columns: { booking_date: 0, amount: 1, description: 2 } })
 ```
 
 ## Statements
@@ -116,7 +126,19 @@ has 4 digits, or `'decimal'` when every amount is a whole number or has 3 decima
 Where several fit, they're the Belgian defaults, DMY and a decimal comma. An app should let the user
 confirm them. Only the
 columns of amounts, and those whose name it doesn't know, settle the decimal mark, so a reference
-like `12.34` doesn't. Files without a header aren't supported.
+like `12.34` doesn't. In a file with a header, a column without a name never settles it.
+
+A column without a name gets its role from its values only, and is referred to by its position. In a
+file with a header, it's never the amount, because it could as well be a balance or a fee, so the
+user maps it by its position. Every column of a file without a header, whose first row holds a date,
+is read by its values and its position too. Such a file has to start
+with its rows, after blank lines at most, because `parse` reads every row of a file without a
+header: one with other lines above its rows throws. So does a header with an amount where it names
+the amount, such as the first transaction without its date, or with a date that doesn't exist, such
+as `31/02/2026`, where it names the date. A column whose name another column has
+is left out, because the name says what it holds, such as a balance, but not which of the two to
+read. When the header isn't on the first line, or a column is a position, `guess` gives the line of
+the header in `header`, so `parse` reads the header it guessed.
 
 The booking date and the amount come from columns that fill every row, because `parse` requires
 them. `guess` throws rather than guess wrong money: on a column named as the amount whose values
