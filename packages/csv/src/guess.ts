@@ -6,7 +6,7 @@ import {
   type DateFormat,
 } from '@robinmalfait/bank-statement-core'
 import type { Column, Columns, DecimalMark, Delimiter, Options } from './index.ts'
-import { isCurrency, readRows, toText, type Row } from './read.ts'
+import { checkLines, isCurrency, RowReader, toText, type Row } from './read.ts'
 
 export type Guess = {
   options: Options
@@ -263,12 +263,21 @@ function hasLetter(value: string) {
   return value.toLowerCase() !== value.toUpperCase()
 }
 
+// What an app already knows of a file, such as what the user picked, which `guess` takes as it is
+// instead of guessing it. As in `Options`.
+export type Given = {
+  delimiter?: Delimiter
+  header?: number | null
+  skip?: number[]
+}
+
 // Works out the delimiter, the header, the decimal mark, the date format and which column holds
 // what, from the column names and the values under them. Throws when it can't find a date and an
 // amount.
-export function guess(input: string | Uint8Array): Guess {
+export function guess(input: string | Uint8Array, given: Given = {}): Guess {
+  checkLines(given)
   let text = toText(input)
-  let { delimiter, header, body, width } = guessLayout(text)
+  let { delimiter, header, body, width } = findLayout(text, given)
   // A file without a header has no names, so every column gets its role from its values
   let cells = header?.cells ?? Array.from({ length: width }, () => '')
   let line = header?.line ?? body[0].line
@@ -638,12 +647,14 @@ export function guess(input: string | Uint8Array): Guess {
   // and so is one with an amount anywhere and no name for the date, such as a first transaction
   // without its date. Its amount can be the only debit, or have the other decimal mark. A name for
   // the date that's written like one is a transaction with a date that doesn't exist, such as
-  // `31/02/2026`. Before looking for the amount, as the row can hold the only one of its column.
+  // `31/02/2026`. Before looking for the amount, as the row can hold the only one of its column. A
+  // header the app gives is the header, as the user said so.
   let isAmountLike = (cell: string) => isAmountIn(cell.trim(), ',') || isAmountIn(cell.trim(), '.')
   let moneyColumns = money === undefined ? [] : typeof money === 'number' ? [money] : money
   let dateName = cells[bookingDate].trim()
   if (
     header !== null &&
+    given.header === undefined &&
     (moneyColumns.some((index) => isAmountLike(cells[index])) ||
       DATE_FORMATS.some((format) => hasDateShape(dateName, format)) ||
       (dateName === '' && cells.some(isAmountLike)))
@@ -717,27 +728,61 @@ export function guess(input: string | Uint8Array): Guess {
   let options: Options = { delimiter, decimal: decimal.mark, date, columns }
   // A column by its position counts in the header that was guessed, and a line above the header can
   // have the same names, so `parse` is told the header's line instead of finding another one
-  if (header === null || header.line > 1 || Object.values(columns).some(hasPosition)) {
+  if (
+    given.header !== undefined ||
+    header === null ||
+    header.line > 1 ||
+    Object.values(columns).some(hasPosition)
+  ) {
     options.header = header?.line ?? null
   }
+  // So `parse` leaves out the rows `guess` left out. A copy, as the date format is.
+  if (given.skip !== undefined) options.skip = [...given.skip]
   return { options, assumed }
 }
 
 // The delimiter and the number of fields of the rows that hold the most fields together. The
 // header is the first of those rows, so the summary some banks write above it is left out, even
-// when it has more lines than the table, as Belfius's filters can.
-function guessLayout(text: string) {
-  let best: { delimiter: Delimiter; rows: Row[]; width: number; fields: number } | null = null
-  for (let delimiter of DELIMITERS) {
-    let rows: Row[]
+// when it has more lines than the table, as Belfius's filters can. What the app gives is taken as
+// it is, and the lines it skips are left out, as `parse` leaves them out.
+function findLayout(text: string, given: Given) {
+  let skip = new Set(given.skip)
+  // As `parse` throws on them, so a guess doesn't give options it refuses
+  let below = given.header !== null
+  let refuse = (line: number) => {
+    throw new ParseError(
+      `Expected a row${below ? ' below the header' : ''} that starts on line ${line} to skip`,
+      { type: 'line', line }
+    )
+  }
+  for (let line of [...skip].sort((a, z) => a - z)) {
+    if (typeof given.header === 'number' && line <= given.header) refuse(line)
+  }
+
+  type Read = { delimiter: Delimiter; all: Row[]; rows: Row[]; read: number; complete: boolean }
+  let best: (Read & { width: number; fields: number }) | null = null
+  let found = false
+  for (let delimiter of given.delimiter === undefined ? DELIMITERS : [given.delimiter]) {
+    let read: Read
     try {
-      rows = readRows(text, delimiter, SAMPLE)
-    } catch {
+      read = readSample(text, delimiter, skip, given.header)
+    } catch (error) {
+      // A delimiter the app gives has to read, as `parse` would throw the same
+      if (given.delimiter !== undefined) throw error
       continue
     }
 
+    // A header the app gives has to split, and the lines above it don't say how the table does
+    let from = 0
+    if (typeof given.header === 'number') {
+      let header = read.all.find((row) => row.line === given.header)
+      if (header === undefined) continue
+      found = true
+      if (header.cells.length < 2) continue
+      from = read.rows.indexOf(header)
+    }
     let fields = new Map<number, number>()
-    for (let { cells } of rows) {
+    for (let { cells } of read.rows.slice(from)) {
       if (cells.length < 2) continue
       let total = (fields.get(cells.length) ?? 0) + cells.length
       fields.set(cells.length, total)
@@ -746,33 +791,88 @@ function guessLayout(text: string) {
         total > best.fields ||
         (total === best.fields && cells.length > best.width)
       ) {
-        best = { delimiter, rows, width: cells.length, fields: total }
+        best = { ...read, width: cells.length, fields: total }
       }
     }
   }
+  if (typeof given.header === 'number' && !found) {
+    throw new ParseError(`Expected a row that starts on line ${given.header} as the header`, {
+      type: 'line',
+      line: given.header,
+    })
+  }
   if (best === null) throw new ParseError('Expected a CSV file with at least two columns', null)
 
-  let { delimiter, rows, width } = best
-  let at = rows.findIndex((row) => row.cells.length === width)
-  let first = rows[at]
-  // A first row with a date is a transaction, so the file has no header. Its rows then have to start
-  // on the first line, as `parse` reads every row of a file without a header.
-  let isData = first.cells.some((cell) =>
-    DATE_FORMATS.some((format) => isDateIn(cell.trim(), format))
-  )
-  // Blank lines above the rows don't count, as `parse` leaves them out
-  let above = rows.slice(0, at).some((row) => row.cells.some((cell) => cell.trim() !== ''))
-  if (isData && above)
-    throw new ParseError(`Expected a header with column names on line ${first.line}`, {
-      type: 'line',
-      line: first.line,
-    })
-  let header = isData ? null : first
+  let { delimiter, all, rows, read, complete, width: widest } = best
+  let header: Row | null
+  let at: number
+  if (typeof given.header === 'number') {
+    at = rows.findIndex((row) => row.line === given.header)
+    header = rows[at]
+  } else if (given.header === null) {
+    // As `parse` reads it: every row has as many fields as the first one with a value
+    at = rows.findIndex((row) => !isBlankRow(row))
+    header = null
+  } else {
+    at = rows.findIndex((row) => row.cells.length === widest)
+    let first = rows[at]
+    // A first row with a date is a transaction, so the file has no header. Its rows then have to
+    // start on the first line, as `parse` reads every row of a file without a header.
+    let isData = first.cells.some((cell) =>
+      DATE_FORMATS.some((format) => isDateIn(cell.trim(), format))
+    )
+    // Blank lines above the rows don't count, as `parse` leaves them out
+    if (isData && rows.slice(0, at).some((row) => !isBlankRow(row)))
+      throw new ParseError(`Expected a header with column names on line ${first.line}`, {
+        type: 'line',
+        line: first.line,
+      })
+    header = isData ? null : first
+  }
 
+  // A line to skip has to start a row below the header. One past the rows read can still be one.
+  below = header !== null
+  let starts = new Set(all.map((row) => row.line))
+  for (let line of [...skip].sort((a, z) => a - z)) {
+    if (
+      (header !== null && line <= header.line) ||
+      (!starts.has(line) && (complete || line < read))
+    ) {
+      refuse(line)
+    }
+  }
+
+  let width = header?.cells.length ?? rows[at]?.cells.length ?? 0
+  if (width < 2) {
+    throw new ParseError('Expected a CSV file with at least two columns', null)
+  }
   let body = rows
-    .slice(isData ? at : at + 1)
-    .filter((row) => row.cells.length === width && row.cells.some((cell) => cell.trim() !== ''))
+    .slice(header === null ? at : at + 1)
+    .filter((row) => row.cells.length === width && !isBlankRow(row))
   return { delimiter, header, body, width }
+}
+
+// The rows up to the given header, and `SAMPLE` rows not to skip after it, in `rows`. `all` has the
+// skipped ones too, `read` the line every line above is read to, and `complete` whether that's the
+// whole file.
+function readSample(text: string, delimiter: Delimiter, skip: Set<number>, header?: number | null) {
+  let reader = new RowReader(text, delimiter)
+  let all: Row[] = []
+  let rows: Row[] = []
+  let sampled = 0
+  while (sampled < SAMPLE) {
+    let row = reader.next()
+    if (row === null) break
+    all.push(row)
+    if (skip.has(row.line)) continue
+    rows.push(row)
+    if (typeof header !== 'number' || row.line > header) sampled++
+  }
+  return { delimiter, all, rows, read: reader.line, complete: reader.done }
+}
+
+function isBlankRow(row: Row) {
+  return row.cells.every((cell) => cell.trim() === '')
 }
 
 // The last mark in an amount is its decimal mark when the other one comes before it, or when it's

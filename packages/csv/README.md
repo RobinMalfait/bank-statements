@@ -172,6 +172,17 @@ a minus in a column that also has a minus, or a value that isn't a direction in 
 after both, such as `Debit/Credit`. It checks those in the first 200 rows, which it reads. A column named only
 `Amount` comes before one with a longer name, such as `Fee amount`.
 
+An app can give `guess` what it already knows, such as what the user picked on a mapping screen:
+the `delimiter`, the `header` line or `null`, and the lines to `skip`, as in `Options`. `guess` takes
+them as they are and gives them back in `options`, so `parse` reads the rows `guess` looked at. A
+file with a total below its rows, which has no date or no direction, can't be guessed as a whole,
+but can once the user skips that line. A header it's given is the header, even when it looks like
+a row, and a line to skip has to start a row below the header, as `parse` requires.
+
+```ts
+let { options } = guess(bytes, { delimiter: ';', skip: [7] })
+```
+
 ## Specification
 
 [RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),

@@ -77,6 +77,16 @@ export class RowReader {
     this.#separator = delimiter.charCodeAt(0)
   }
 
+  // The line the next row starts on, so every line before it is read
+  get line() {
+    return this.#line
+  }
+
+  // Whether every row is read
+  get done() {
+    return this.#i >= this.#text.length
+  }
+
   // The next row, or `null` after the last one
   next(): Row | null {
     let text = this.#text
@@ -195,4 +205,16 @@ export function parseCurrency(value: string) {
     throw new ParseError(`Expected an ISO 4217 currency code, got ${quote(value)}`, null)
   }
   return value
+}
+
+// The lines an app gives, which are its mistake when they aren't lines
+export function checkLines({ header, skip }: { header?: number | null; skip?: number[] }) {
+  if (typeof header === 'number' && (!Number.isInteger(header) || header < 1)) {
+    throw new Error(`Expected the header's line to be a whole number from 1, got ${header}`)
+  }
+  for (let line of skip ?? []) {
+    if (!Number.isInteger(line) || line < 1) {
+      throw new Error(`Expected a line to skip to be a whole number from 1, got ${line}`)
+    }
+  }
 }
