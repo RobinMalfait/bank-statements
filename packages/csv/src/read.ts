@@ -47,10 +47,15 @@ export type Row = { line: number; cells: string[] }
 //   A file that ends its first line with CR alone ends every line that way, because a CR in a file
 //   of LF or CRLF lines, or an LF in a file of CR lines, is more likely damage than a line break.
 //
-// `line` is the 1-based line a row starts on, since a quoted field can span several lines.
-export function readRows(text: string, delimiter: Delimiter, limit = Infinity): Row[] {
+// `line` is the 1-based line a row starts on, since a quoted field can span several lines. Up to
+// `limit` rows, for a look at the start of a file.
+export function readRows(
+  input: string | Uint8Array,
+  delimiter: Delimiter,
+  limit = Infinity
+): Row[] {
   let rows: Row[] = []
-  let reader = new RowReader(text, delimiter)
+  let reader = new RowReader(toText(input), delimiter)
   while (rows.length < limit) {
     let row = reader.next()
     if (row === null) break
