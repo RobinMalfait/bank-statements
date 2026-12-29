@@ -769,6 +769,56 @@ it('guesses a file without a header and reads every row of it, the first one too
   )
 })
 
+it('skips the lines it is told to, and throws on the first broken row it is not', async () => {
+  await fc.assert(
+    fc.property(
+      fc.array(fc.record({ amount, broken: fc.boolean(), skipped: fc.boolean() }), {
+        minLength: 1,
+        maxLength: 10,
+      }),
+      newline,
+      (rows, newline) => {
+        let text = write(
+          [
+            ['Datum', 'Bedrag'],
+            ...rows.map((row) =>
+              row.broken
+                ? ['Totaal', '1']
+                : ['01/02/2026', formatAmount(row.amount, ',', '', false)]
+            ),
+          ],
+          ';',
+          [false],
+          newline
+        )
+        // One row per line, under the header on line 1
+        let skip = rows.flatMap((row, i) => (row.skipped ? [i + 2] : []))
+        let read = () =>
+          parse(text, {
+            delimiter: ';',
+            decimal: ',',
+            date: { order: 'DMY', separator: '/' },
+            columns: { booking_date: 'Datum', amount: 'Bedrag' },
+            skip,
+          })
+
+        let unskipped = rows.findIndex((row) => row.broken && !row.skipped)
+        if (unskipped !== -1) {
+          expect(read).toThrow(
+            parseError(
+              `Expected a date like DD/MM/YYYY, got "Totaal" in column "Datum" on line ${unskipped + 2}`
+            )
+          )
+          return
+        }
+        expect(read().transactions.map(({ line, amount }) => ({ line, amount }))).toEqual(
+          rows.flatMap((row, i) => (row.skipped ? [] : [{ line: i + 2, amount: row.amount }]))
+        )
+      }
+    )
+  )
+})
+
 it('reads a column by its position as it reads it by its name', async () => {
   let names = ['Datum', 'Bedrag', 'Info', 'Naam', 'Munt'] as const
   await fc.assert(

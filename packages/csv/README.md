@@ -84,11 +84,20 @@ parse(bytes, { ...options, columns: { booking_date: 'Datum', amount: 'Bedrag', d
 
 `header` gives the line the header starts on, counted from 1, with every row above it in
 `preamble`. `null` says the file has no header: every row from the first line is a transaction,
-every column has to be a position, every row has as many fields as the first, and `header` in the
-result is empty.
+every column has to be a position, every row has as many fields as the first one that isn't blank
+or skipped, and `header` in the result is empty.
 
 ```ts
 parse(bytes, { ...options, header: null, columns: { booking_date: 0, amount: 1, description: 2 } })
+```
+
+`skip` lists the lines of rows to leave out, such as a total that's no transaction, as the line each
+row starts on, which `readRows` gives. `parse` still throws on every other row it can't read, and on
+a skipped row whose quotes or line ends are broken, as it can't tell where such a row ends. A line
+that starts no row below the header throws as well, as it was meant for another file.
+
+```ts
+parse(bytes, { ...options, skip: [14] })
 ```
 
 ## Statements

@@ -57,6 +57,9 @@ export type Options = {
   // every column by its position. Without it, the header is the first row with every name in
   // `columns`.
   header?: number | null
+  // The lines of the rows to leave out, the line each starts on, such as a total that's no
+  // transaction. Every one has to start a row below the header.
+  skip?: number[]
 }
 
 export type Table = {
@@ -135,6 +138,13 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     throw new Error(`Expected the header's line to be a whole number from 1, got ${options.header}`)
   }
 
+  let skip = new Set(options.skip)
+  for (let line of skip) {
+    if (!Number.isInteger(line) || line < 1) {
+      throw new Error(`Expected a line to skip to be a whole number from 1, got ${line}`)
+    }
+  }
+
   let preamble: string[][] = []
   let headerRow =
     options.header === null
@@ -168,8 +178,13 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   // A year of exports has a few hundred days on thousands of rows, so each day is parsed once
   let dates = new Map<string, string>()
   let transactions: Transaction[] = []
+  let skipped = new Set<number>()
   for (let row = reader.next(); row !== null; row = reader.next()) {
     if (failure !== null) continue
+    if (skip.has(row.line)) {
+      skipped.add(row.line)
+      continue
+    }
     try {
       if (layout === null) {
         if (isBlank(row.cells)) continue
@@ -186,6 +201,16 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     }
   }
   if (failure !== null) throw failure.error
+
+  // A line that starts no row below the header was meant for another file, or another header
+  for (let line of [...skip].sort((a, z) => a - z)) {
+    if (!skipped.has(line)) {
+      throw new ParseError(
+        `Expected a row${headerRow === null ? '' : ' below the header'} that starts on line ${line} to skip`,
+        { type: 'line', line }
+      )
+    }
+  }
 
   return { preamble, header, transactions }
 }
