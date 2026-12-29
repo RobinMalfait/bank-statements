@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-29
+
 ### Added
 
 - `readRows`, which splits a file into its rows the way `parse` does, with the line each starts on
@@ -34,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `parse` for the CSV exports of banks with the columns given, `guess` for the columns of an unknown export, `decode`, and `toStatements`. The first release, at the version of every package in this repository
 
-[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.2...HEAD
+[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/RobinMalfait/bank-statements/releases/tag/v1.1.0
