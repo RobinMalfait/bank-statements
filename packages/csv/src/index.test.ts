@@ -450,6 +450,76 @@ describe('parse with the direction of the amount in another column', () => {
   })
 })
 
+describe('parse with lines to skip', () => {
+  let csv = 'Datum;Bedrag\n3/01/2026;-2,50\nTotaal;-2,50\n4/01/2026;1,00\n'
+
+  it('leaves out the rows that start on those lines, and reads the others', () => {
+    expect(() => parse(csv, options)).toThrow(
+      parseError('Expected a date like DD/MM/YYYY, got "Totaal" in column "Datum" on line 3')
+    )
+
+    let { transactions } = parse(csv, { ...options, skip: [3] })
+
+    expect(transactions.map(({ line, amount }) => ({ line, amount }))).toEqual([
+      { line: 2, amount: -2500 },
+      { line: 4, amount: 1000 },
+    ])
+  })
+
+  it('still throws on a row it was not told about', () => {
+    expect(() => parse(`${csv}Totaal;-1,50\n`, { ...options, skip: [3] })).toThrow(
+      parseError('Expected a date like DD/MM/YYYY, got "Totaal" in column "Datum" on line 5')
+    )
+  })
+
+  it('leaves out a row of a file without a header before it counts its fields', () => {
+    let { transactions } = parse('Van 1/01 tot 31/01\n3/01/2026;-2,50\n', {
+      ...options,
+      header: null,
+      skip: [1],
+      columns: { booking_date: 0, amount: 1 },
+    })
+
+    expect(transactions.map((row) => row.line)).toEqual([2])
+  })
+
+  it.each([
+    ['the header', 1, 'Datum;Bedrag\n3/01/2026;1\n', {}],
+    ['past the end', 4, 'Datum;Bedrag\n3/01/2026;1\n', {}],
+    ['above the header', 1, 'Van;tot\nDatum;Bedrag\n3/01/2026;1\n', {}],
+    [
+      'inside a quoted field',
+      3,
+      'Datum;Bedrag;Info\n3/01/2026;1;"Koffie\nmet melk"\n4/01/2026;1;Thee\n',
+      {},
+    ],
+    ['of a header given', 2, 'Van;tot\nDatum;Bedrag\n3/01/2026;1\n', { header: 2 }],
+  ])('throws on a line %s, which starts no row below it', (_, line, file, given) => {
+    expect(() => parse(file, { ...options, ...given, skip: [line] })).toThrow(
+      parseError(`Expected a row below the header that starts on line ${line} to skip`)
+    )
+  })
+
+  it('throws on a line past the end of a file without a header', () => {
+    let read = () =>
+      parse('3/01/2026;1\n', {
+        ...options,
+        header: null,
+        columns: { booking_date: 0, amount: 1 },
+        skip: [5],
+      })
+
+    expect(read).toThrow(parseError('Expected a row that starts on line 5 to skip'))
+  })
+
+  it.each([0, -1, 1.5])('throws a plain error on a line %d', (line) => {
+    let read = () => parse('Datum;Bedrag\n', { ...options, skip: [line] })
+
+    expect(read).toThrow(`Expected a line to skip to be a whole number from 1, got ${line}`)
+    expect(read).not.toThrow(ParseError)
+  })
+})
+
 describe('parse with the line of the header', () => {
   it('reads the header on the line given, with every row above it in the preamble', () => {
     // The first line has every name too, which is how the header is found without the option
