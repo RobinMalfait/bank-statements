@@ -179,6 +179,8 @@ const NAMES: [Role, Kind, Name][] = [
       'numero de sequence'
     ),
   ],
+  // As a whole only, as `ref` is in other names, such as `Preferred`
+  ['bank_reference', 'any', is('ref', 'ref.')],
   [
     'structured_communication',
     'text',
@@ -417,6 +419,9 @@ export function guess(input: string | Uint8Array): Guess {
 
   let hasMinus = (index: number) =>
     values[index].some((value) => parseDecimalAmount(value, { decimal: decimal.mark }) < 0)
+  // As written, so `-0,00` has a sign too
+  let hasSign = (index: number) =>
+    values[index].some((value) => value.charCodeAt(0) === PLUS || value.charCodeAt(0) === MINUS)
   // The columns `parse` reads the amount from: one signed amount, or a credit and a debit
   let money: number | [number, number] | undefined
   let named = one('amount')
@@ -531,16 +536,65 @@ export function guess(input: string | Uint8Array): Guess {
     let value = row.cells[index].trim()
     return value === '' ? 0 : Math.sign(parseDecimalAmount(value, { decimal: decimal.mark }))
   }
+  // An amount without a sign next to a column of `Debit` and `Credit` takes its direction from that
+  // column, when it writes each direction one way on every row, as `parse` reads every row. A plus
+  // says the amount is a credit, so another column doesn't decide that. Only a column without a
+  // role, or the one taken as the description, which a column of directions doesn't describe, can be
+  // it: a reference with those words is no direction.
+  let indicated: { value: number; indicator: number } | undefined
+  if (typeof money === 'number' && !hasSign(money)) {
+    let value = money
+    let description = found.get('description') ?? []
+    // A name of another role, such as a second reference, says it isn't the direction, unless it's
+    // named after both directions. A name another column has never is, even `Debit/Credit`, as
+    // it doesn't say which of the two to read.
+    let isShared = (index: number) => names[index] !== '' && !byName.has(index)
+    let isOther = (index: number) =>
+      NAMES.some(([role, , name]) => role !== 'description' && matches(names[index], name))
+    let candidates = directions
+      .filter((index) => !taken.has(index) || description.includes(index))
+      .filter((index) => !isShared(index) && (isDirectionName(names[index]) || !isOther(index)))
+      // A column named after both directions, such as `Debit/Credit`, comes first
+      .sort((a, z) => Number(isDirectionName(names[z])) - Number(isDirectionName(names[a])))
+    for (let index of candidates) {
+      let spellings = new Map<number, Set<string>>([
+        [1, new Set()],
+        [-1, new Set()],
+      ])
+      let complete = body.every((row) => {
+        let written = row.cells[index].trim()
+        let direction = DIRECTIONS.get(normalize(written))
+        spellings.get(direction ?? 0)?.add(written)
+        return direction !== undefined
+      })
+      let [credit] = spellings.get(1)!
+      let [debit] = spellings.get(-1)!
+      if (complete && spellings.get(1)!.size === 1 && spellings.get(-1)!.size === 1) {
+        indicated = { value, indicator: index }
+        taken.add(index)
+        let rest = description.filter((other) => other !== index)
+        if (rest.length > 0) found.set('description', rest)
+        else found.delete('description')
+        amount = { value: ref(value), indicator: { column: ref(index), credit, debit } }
+        break
+      }
+    }
+  }
+
   if (money !== undefined) {
     for (let row of body) {
       let sign =
-        typeof money === 'number'
-          ? signOf(row, money)
-          : signOf(row, money[0]) !== 0
-            ? 1
-            : signOf(row, money[1]) !== 0
-              ? -1
-              : 0
+        indicated !== undefined
+          ? signOf(row, indicated.value) === 0
+            ? 0
+            : (DIRECTIONS.get(normalize(row.cells[indicated.indicator])) ?? 0)
+          : typeof money === 'number'
+            ? signOf(row, money)
+            : signOf(row, money[0]) !== 0
+              ? 1
+              : signOf(row, money[1]) !== 0
+                ? -1
+                : 0
       if (sign === 0) continue
       for (let index of directions) {
         let direction = DIRECTIONS.get(normalize(row.cells[index]))
@@ -838,6 +892,7 @@ function hasPosition(value: Columns[keyof Columns]): boolean {
   if (value === undefined || typeof value === 'string') return false
   if (typeof value === 'number') return true
   if (Array.isArray(value)) return value.some(hasPosition)
+  if ('indicator' in value) return hasPosition(value.value) || hasPosition(value.indicator.column)
   return hasPosition(value.credit) || hasPosition(value.debit)
 }
 

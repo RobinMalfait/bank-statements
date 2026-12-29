@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A column in `columns` can be its position, counted from 0, for a header without a name for it or with the same name twice
 - The `header` option, the line the header starts on, or `null` for a file without one
 - `guess` reads a file without a header, and a column without a name, by its values, and refers to them by position. It gives the header's line when the header isn't on the first line or a column is a position. In a file with a header, a column without a name is never the amount
+- An amount whose direction is in another column, `{ value, indicator: { column, credit, debit } }`, which `guess` gives an amount without a minus next to a column of `Debit` and `Credit`
 
 ## [1.1.2] - 2026-12-29
 

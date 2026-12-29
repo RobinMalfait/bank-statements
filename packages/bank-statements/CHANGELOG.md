@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `read` reads a CSV export without a header, through `guess`
+- `read` reads a CSV export whose amounts have no sign, next to a column of `Debit` and `Credit`, through `guess`
 
 ## [1.1.2] - 2026-12-29
 

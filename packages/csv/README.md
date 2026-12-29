@@ -42,26 +42,35 @@ rows[0] // { line: 1, cells: ['Datum', 'Bedrag', 'Omschrijving'] }
 
 ## Columns
 
-| Column                     | Value                                                             |
-| -------------------------- | ----------------------------------------------------------------- |
-| `booking_date`             | required, a date in the `date` format                             |
-| `amount`                   | required, one signed amount, or `{ credit, debit }`               |
-| `value_date`               | a date in the `date` format                                       |
-| `currency`                 | an ISO 4217 code                                                  |
-| `balance`                  | an amount, the balance the bank writes on each row                |
-| `account`                  | the account's own number, as written                              |
-| `statement`                | the number of the statement the row is on                         |
-| `bank_reference`           | the bank's number for the transaction                             |
-| `counterparty_name`        | text                                                              |
-| `counterparty_account`     | the counterparty's account number, as written                     |
-| `counterparty_bic`         | text                                                              |
-| `counterparty_address`     | a list of columns, one per line of the address                    |
-| `description`              | the bank's own description of the transaction                     |
-| `communication`            | the free communication                                            |
-| `structured_communication` | a structured reference, such as `+++090/9337/55493+++` or an `RF` |
+| Column                     | Value                                                                       |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `booking_date`             | required, a date in the `date` format                                       |
+| `amount`                   | required, one signed amount, `{ credit, debit }`, or `{ value, indicator }` |
+| `value_date`               | a date in the `date` format                                                 |
+| `currency`                 | an ISO 4217 code                                                            |
+| `balance`                  | an amount, the balance the bank writes on each row                          |
+| `account`                  | the account's own number, as written                                        |
+| `statement`                | the number of the statement the row is on                                   |
+| `bank_reference`           | the bank's number for the transaction                                       |
+| `counterparty_name`        | text                                                                        |
+| `counterparty_account`     | the counterparty's account number, as written                               |
+| `counterparty_bic`         | text                                                                        |
+| `counterparty_address`     | a list of columns, one per line of the address                              |
+| `description`              | the bank's own description of the transaction                               |
+| `communication`            | the free communication                                                      |
+| `structured_communication` | a structured reference, such as `+++090/9337/55493+++` or an `RF`           |
 
 With `{ credit, debit }`, each row fills one of the two. A debit is money that went out, whether
 it's written with a minus or without.
+
+With `{ value, indicator: { column, credit, debit } }`, the amount is in `value` and its direction in
+`indicator.column`, as the values `credit` and `debit` it has there, such as `Bij` and `Af`. Any other
+value throws, also one in another case, so a direction that isn't one of the two is never read as
+money in. A debit is money that went out, with or without a minus, and a credit with a minus throws.
+
+```ts
+let amount = { value: 'Bedrag', indicator: { column: 'Af/Bij', credit: 'Bij', debit: 'Af' } }
+```
 
 A column is its name in the header, or its position counted from 0, for a header that has no name
 for it or the same name twice. A position counts in the header row, which is still the first row
@@ -141,11 +150,17 @@ read. When the header isn't on the first line, or a column is a position, `guess
 the header in `header`, so `parse` reads the header it guessed.
 
 The booking date and the amount come from columns that fill every row, because `parse` requires
-them. `guess` throws rather than guess wrong money: on a column named as the amount whose values
+them. An amount without a minus or a plus next to a column of `Debit` and `Credit`, `D` and `C` or `Af`
+and `Bij` takes its direction from that column, as `{ value, indicator }`, when the column writes
+each direction one way, on every row, zeros too. A column named after both, such as `Debit/Credit`,
+comes first. One named as a reference or another field, other than the description, or whose name
+another column has, even one named after both, is never it.
+
+`guess` throws rather than guess wrong money: on a column named as the amount whose values
 aren't amounts or that has a blank, instead of taking another column's numbers, and on an amount
-whose sign doesn't agree with a column of `Debit` and `Credit` next to it, such as one without a
-sign, which `parse` can't read, or a value that isn't a direction in a column named after both,
-such as `Debit/Credit`. It checks those in the first 200 rows, which it reads. A column named only
+whose sign doesn't agree with a column of `Debit` and `Credit` next to it, such as a debit without
+a minus in a column that also has a minus, or a value that isn't a direction in a column named
+after both, such as `Debit/Credit`. It checks those in the first 200 rows, which it reads. A column named only
 `Amount` comes before one with a longer name, such as `Fee amount`.
 
 ## Specification

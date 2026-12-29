@@ -3,6 +3,7 @@ import {
   parseDecimalAmount,
   type DateFormat,
   ParseError,
+  quote,
 } from '@robinmalfait/bank-statement-core'
 import { parseCurrency, RowReader, toText, type Row } from './read.ts'
 
@@ -24,8 +25,12 @@ export type Column = string | number
 // `cells`.
 export type Columns = {
   booking_date: Column
-  // One signed amount, or two columns of which each row fills one, as in `credit;debet`
-  amount: Column | { credit: Column; debit: Column }
+  // One signed amount, two columns of which each row fills one, as in `credit;debet`, or an amount
+  // whose direction is in another column, as the values it has for each, as in `12,50;Af`
+  amount:
+    | Column
+    | { credit: Column; debit: Column }
+    | { value: Column; indicator: { column: Column; credit: string; debit: string } }
   value_date?: Column
   currency?: Column
   // The account's balance as the bank writes it on each row
@@ -104,7 +109,16 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     if (typeof value === 'string' || typeof value === 'number') add(value)
     // Without spreading, which runs out of stack for a very wide file
     else if (Array.isArray(value)) for (let column of value) add(column)
-    else {
+    else if ('indicator' in value) {
+      let { credit, debit, column } = value.indicator
+      if (credit.trim() === '' || debit.trim() === '' || credit.trim() === debit.trim()) {
+        throw new Error(
+          `Expected two different values for a credit and a debit, got ${JSON.stringify(credit)} and ${JSON.stringify(debit)}`
+        )
+      }
+      add(value.value)
+      add(column)
+    } else {
       add(value.credit)
       add(value.debit)
     }
@@ -215,6 +229,10 @@ function isBlank(cells: string[]) {
 // `label` is how an error names the column: its name in quotes, or its position counted from 1
 type Indexed = { label: string; index: number }
 type ColumnIndexes = ReturnType<typeof indexColumns>
+type IndexedAmount =
+  | Indexed
+  | { credit: Indexed; debit: Indexed }
+  | { value: Indexed; indicator: Indexed; credit: string; debit: string }
 
 // `where` says where the columns are, `in the header on line 3` or, without a header, `on line 1`
 function indexColumns(
@@ -260,16 +278,27 @@ function indexColumns(
     return column === undefined ? null : indexOf(column)
   }
 
+  // Before the amount, so a header without either names the date first
+  let bookingDate = indexOf(columns.booking_date)
+  let amount: IndexedAmount =
+    typeof columns.amount !== 'object'
+      ? indexOf(columns.amount)
+      : 'indicator' in columns.amount
+        ? {
+            value: indexOf(columns.amount.value),
+            indicator: indexOf(columns.amount.indicator.column),
+            credit: columns.amount.indicator.credit.trim(),
+            debit: columns.amount.indicator.debit.trim(),
+          }
+        : { credit: indexOf(columns.amount.credit), debit: indexOf(columns.amount.debit) }
+
   return {
     account: optional(columns.account),
     statement: optional(columns.statement),
     bank_reference: optional(columns.bank_reference),
-    booking_date: indexOf(columns.booking_date),
+    booking_date: bookingDate,
     value_date: optional(columns.value_date),
-    amount:
-      typeof columns.amount !== 'object'
-        ? indexOf(columns.amount)
-        : { credit: indexOf(columns.amount.credit), debit: indexOf(columns.amount.debit) },
+    amount,
     currency: optional(columns.currency),
     balance: optional(columns.balance),
     counterparty_name: optional(columns.counterparty_name),
@@ -342,6 +371,24 @@ function readTransaction(
   let signed: number
   if ('index' in column.amount) {
     signed = required(column.amount, amount)
+  } else if ('indicator' in column.amount) {
+    let { value, indicator, credit, debit } = column.amount
+    let found = required(value, amount)
+    let direction = required(indicator, text)
+    if (direction !== credit && direction !== debit) {
+      throw new ParseError(
+        `Expected "${credit}" or "${debit}", got ${quote(direction)} in column ${indicator.label} on line ${line}`,
+        { type: 'line', line }
+      )
+    }
+    if (direction === credit && found < 0) {
+      throw new ParseError(
+        `Expected a positive amount in column ${value.label} for a credit on line ${line}`,
+        { type: 'line', line }
+      )
+    }
+    // As with a debit column, the money went out with or without a minus
+    signed = direction === credit ? found : 0 - Math.abs(found)
   } else {
     let { credit, debit } = column.amount
     let inflow = read(credit, amount)
