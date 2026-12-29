@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-29
+
+### Changed
+
+- No changes. Released at the version of every package in this repository
+
 ## [1.1.1] - 2026-12-27
 
 ### Changed
@@ -135,7 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix multiple fields that were read from the wrong position or with the wrong number of decimals, e.g. the old balance and the `sequence_number` of movements
 - Fix counterparty accounts and unknown dates
 
-[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.1...HEAD
+[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/RobinMalfait/bank-statements/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/RobinMalfait/bank-statements/compare/v1.0.0...v1.0.1

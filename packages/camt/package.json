@@ -1,6 +1,6 @@
 {
   "name": "@robinmalfait/camt-parser",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Parse ISO 20022 CAMT bank statements",
   "type": "module",
   "exports": {
