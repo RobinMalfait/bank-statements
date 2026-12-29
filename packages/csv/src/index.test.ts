@@ -8,6 +8,7 @@ import {
   ParseError,
   readRows,
   toStatements,
+  type Indicator,
   type Options,
 } from '.'
 
@@ -440,21 +441,43 @@ describe('parse with the direction of the amount in another column', () => {
     )
   })
 
+  it('reads a file of only debits with only the value of a debit', () => {
+    let only = {
+      ...columns,
+      amount: { value: 'Bedrag', indicator: { column: 'Af/Bij', debit: 'Af' } },
+    }
+    let csv = 'Datum;Bedrag;Af/Bij\n3/01/2026;12,50;Af\n4/01/2026;0,00;Af\n'
+
+    expect(parse(csv, { ...options, columns: only }).transactions.map((row) => row.amount)).toEqual(
+      [-12500, 0]
+    )
+    // Any other value is no debit, and there's no value of a credit to read it as
+    expect(() => parse(`${csv}5/01/2026;2,00;Bij\n`, { ...options, columns: only })).toThrow(
+      parseError('Expected "Af", got "Bij" in column "Af/Bij" on line 4')
+    )
+  })
+
   it.each([
     ['Af', 'Af'],
     [' Af', 'Af '],
     ['', 'Af'],
+    ['Bij', ''],
+    [undefined, undefined],
   ])('throws a plain error on a credit %j and a debit %j', (credit, debit) => {
     let read = () =>
       parse('Datum;Bedrag;Af/Bij\n', {
         ...options,
         columns: {
           ...columns,
-          amount: { ...columns.amount, indicator: { column: 'Af/Bij', credit, debit } },
+          // As an app without types could give them
+          amount: {
+            ...columns.amount,
+            indicator: { column: 'Af/Bij', credit, debit } as Indicator,
+          },
         },
       })
 
-    expect(read).toThrow('Expected two different values for a credit and a debit')
+    expect(read).toThrow('Expected a value for a credit, a debit or both, and two different ones')
     expect(read).not.toThrow(ParseError)
   })
 })
