@@ -707,6 +707,66 @@ it('reads a credit as itself and a debit as negative, and zero as 0', async () =
   )
 })
 
+it('reads a column by its position as it reads it by its name', async () => {
+  let names = ['Datum', 'Bedrag', 'Info', 'Naam', 'Munt'] as const
+  await fc.assert(
+    fc.property(
+      fc.shuffledSubarray([...names], { minLength: 5, maxLength: 5 }),
+      fc.array(fc.record({ amount, info: words, name: words }), { maxLength: 5 }),
+      fc.array(fc.array(fc.string({ maxLength: 5 }), { maxLength: 3 }), { maxLength: 3 }),
+      fc.subarray([...names]),
+      (header, rows, preamble, byPosition) => {
+        let values = (row: (typeof rows)[number]): Record<(typeof names)[number], string> => ({
+          Datum: '01/02/2026',
+          Bedrag: formatAmount(row.amount, ',', '.', false),
+          Info: row.info,
+          Naam: row.name,
+          Munt: 'EUR',
+        })
+        // Above the header, rows that can't be it, as they don't have every name. Without any name,
+        // the first row is the header.
+        let above =
+          byPosition.length === names.length
+            ? []
+            : preamble.map((cells) => cells.map((cell) => `x${cell}`))
+        let text = write(
+          [...above, header, ...rows.map((row) => header.map((name) => values(row)[name]))],
+          ';',
+          [false],
+          '\n'
+        )
+        let column = (name: (typeof names)[number]) =>
+          byPosition.includes(name) ? header.indexOf(name) : name
+        let read = (columns: Columns) =>
+          parse(text, {
+            delimiter: ';',
+            decimal: ',',
+            date: { order: 'DMY', separator: '/' },
+            columns,
+          })
+
+        let named = read({
+          booking_date: 'Datum',
+          amount: 'Bedrag',
+          description: 'Info',
+          counterparty_name: 'Naam',
+          currency: 'Munt',
+        })
+        let positioned = read({
+          booking_date: column('Datum'),
+          amount: column('Bedrag'),
+          description: column('Info'),
+          counterparty_name: column('Naam'),
+          currency: column('Munt'),
+        })
+
+        expect(positioned).toEqual(named)
+        expect(named.transactions.map((row) => row.amount)).toEqual(rows.map((row) => row.amount))
+      }
+    )
+  )
+})
+
 it('reads the same table with an optional column given as undefined or left out', async () => {
   let optional = [
     'value_date',

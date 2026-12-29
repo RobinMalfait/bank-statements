@@ -16,27 +16,31 @@ export type Delimiter = ';' | ',' | '\t' | '|'
 export type DecimalMark = ',' | '.'
 export type { DateFormat }
 
-// The header names of the columns that hold each field. Columns that aren't named here are still
-// in each transaction's `cells`.
+// A column by its name in the header, or by its position, counted from 0, for a header without a
+// name for it or with the same name twice
+export type Column = string | number
+
+// The columns that hold each field. Columns that aren't given here are still in each transaction's
+// `cells`.
 export type Columns = {
-  booking_date: string
+  booking_date: Column
   // One signed amount, or two columns of which each row fills one, as in `credit;debet`
-  amount: string | { credit: string; debit: string }
-  value_date?: string
-  currency?: string
+  amount: Column | { credit: Column; debit: Column }
+  value_date?: Column
+  currency?: Column
   // The account's balance as the bank writes it on each row
-  balance?: string
-  account?: string
-  statement?: string
-  bank_reference?: string
-  counterparty_name?: string
-  counterparty_account?: string
-  counterparty_bic?: string
+  balance?: Column
+  account?: Column
+  statement?: Column
+  bank_reference?: Column
+  counterparty_name?: Column
+  counterparty_account?: Column
+  counterparty_bic?: Column
   // One column per line, as in `Straat en nummer;Postcode en gemeente`
-  counterparty_address?: string[]
-  description?: string
-  communication?: string
-  structured_communication?: string
+  counterparty_address?: Column[]
+  description?: Column
+  communication?: Column
+  structured_communication?: Column
 }
 
 export type Options = {
@@ -81,14 +85,24 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   let { columns } = options
   let reader = new RowReader(toText(input), options.delimiter)
 
+  // The header is found by the names, so a position counts from the first row with all of them
   let names: string[] = []
+  let add = (column: Column) => {
+    if (typeof column === 'string') names.push(column)
+    else if (!Number.isInteger(column) || column < 0) {
+      throw new Error(`Expected a column's position to be a whole number from 0, got ${column}`)
+    }
+  }
   for (let value of Object.values(columns)) {
     // An optional column can be given as `undefined`, which `strict` allows
     if (value === undefined) continue
-    if (typeof value === 'string') names.push(value)
+    if (typeof value === 'string' || typeof value === 'number') add(value)
     // Without spreading, which runs out of stack for a very wide file
-    else if (Array.isArray(value)) for (let name of value) names.push(name)
-    else names.push(value.credit, value.debit)
+    else if (Array.isArray(value)) for (let column of value) add(column)
+    else {
+      add(value.credit)
+      add(value.debit)
+    }
   }
   let preamble: string[][] = []
   let headerRow: Row | null
@@ -135,7 +149,8 @@ export function parse(input: string | Uint8Array, options: Options): Table {
   return { preamble, header, transactions }
 }
 
-type Column = { name: string; index: number }
+// `label` is how an error names the column: its name in quotes, or its position counted from 1
+type Indexed = { label: string; index: number }
 type ColumnIndexes = ReturnType<typeof indexColumns>
 
 function indexColumns(columns: Columns, header: string[], headerLine: number) {
@@ -147,37 +162,45 @@ function indexColumns(columns: Columns, header: string[], headerLine: number) {
     else first.set(name, index)
   }
 
-  function indexOf(name: string) {
-    let index = first.get(name) ?? -1
-    if (repeated.has(name)) {
-      throw new ParseError(`Expected one column "${name}", got several on line ${headerLine}`, {
+  function indexOf(column: Column): Indexed {
+    if (typeof column === 'number') {
+      if (column >= header.length) {
+        throw new ParseError(
+          `Expected a column ${column + 1} in the header on line ${headerLine}, which has ${header.length} columns`,
+          { type: 'line', line: headerLine }
+        )
+      }
+      return { label: `${column + 1}`, index: column }
+    }
+    if (repeated.has(column)) {
+      throw new ParseError(`Expected one column "${column}", got several on line ${headerLine}`, {
         type: 'line',
         line: headerLine,
       })
     }
-    return index
+    return { label: `"${column}"`, index: first.get(column) ?? -1 }
   }
 
-  function optional(name: string | undefined): Column | null {
-    return name === undefined ? null : { name, index: indexOf(name) }
+  function optional(column: Column | undefined): Indexed | null {
+    return column === undefined ? null : indexOf(column)
   }
 
   return {
     account: optional(columns.account),
     statement: optional(columns.statement),
     bank_reference: optional(columns.bank_reference),
-    booking_date: optional(columns.booking_date)!,
+    booking_date: indexOf(columns.booking_date),
     value_date: optional(columns.value_date),
     amount:
-      typeof columns.amount === 'string'
-        ? optional(columns.amount)!
-        : { credit: optional(columns.amount.credit)!, debit: optional(columns.amount.debit)! },
+      typeof columns.amount !== 'object'
+        ? indexOf(columns.amount)
+        : { credit: indexOf(columns.amount.credit), debit: indexOf(columns.amount.debit) },
     currency: optional(columns.currency),
     balance: optional(columns.balance),
     counterparty_name: optional(columns.counterparty_name),
     counterparty_account: optional(columns.counterparty_account),
     counterparty_bic: optional(columns.counterparty_bic),
-    counterparty_address: columns.counterparty_address?.map((name) => optional(name)!) ?? null,
+    counterparty_address: columns.counterparty_address?.map(indexOf) ?? null,
     description: optional(columns.description),
     communication: optional(columns.communication),
     structured_communication: optional(columns.structured_communication),
@@ -202,7 +225,7 @@ function readTransaction(
     })
   }
 
-  function read<T>(column: Column | null, parse: (value: string) => T): T | null {
+  function read<T>(column: Indexed | null, parse: (value: string) => T): T | null {
     if (column === null) return null
     let value = cells[column.index].trim()
     if (value === '') return null
@@ -211,7 +234,7 @@ function readTransaction(
     } catch (error) {
       if (!(error instanceof ParseError)) throw error
       throw new ParseError(
-        `${error.message} in column "${column.name}" on line ${line}`,
+        `${error.message} in column ${column.label} on line ${line}`,
         { type: 'line', line },
         {
           cause: error,
@@ -220,10 +243,10 @@ function readTransaction(
     }
   }
 
-  function required<T>(column: Column, parse: (value: string) => T) {
+  function required<T>(column: Indexed, parse: (value: string) => T) {
     let value = read(column, parse)
     if (value === null)
-      throw new ParseError(`Expected a value in column "${column.name}" on line ${line}`, {
+      throw new ParseError(`Expected a value in column ${column.label} on line ${line}`, {
         type: 'line',
         line,
       })
@@ -250,15 +273,15 @@ function readTransaction(
     let outflow = read(debit, amount)
     if ((inflow === null) === (outflow === null)) {
       throw new ParseError(
-        `Expected an amount in either column "${credit.name}" or "${debit.name}", got ${inflow === null ? 'neither' : 'both'} on line ${line}`,
+        `Expected an amount in either column ${credit.label} or ${debit.label}, got ${inflow === null ? 'neither' : 'both'} on line ${line}`,
         { type: 'line', line }
       )
     }
     if (inflow !== null && inflow < 0) {
-      throw new ParseError(
-        `Expected a positive amount in column "${credit.name}" on line ${line}`,
-        { type: 'line', line }
-      )
+      throw new ParseError(`Expected a positive amount in column ${credit.label} on line ${line}`, {
+        type: 'line',
+        line,
+      })
     }
     // Banks write what goes out as a positive number in some exports and with a minus in others,
     // such as KBC's `debet`. It's money that went out either way. Not `-Math.abs(…)`, because that

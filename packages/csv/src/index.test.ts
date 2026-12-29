@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
-import { decode, guess, parse, readRows, toStatements, type Options } from '.'
+import { decode, guess, parse, ParseError, readRows, toStatements, type Options } from '.'
 
 let options: Options = {
   delimiter: ';',
@@ -285,6 +285,100 @@ describe('parse', () => {
     expect(() => parse('Datum;In;Out\n01/02/2026;-1;\n', { ...options, columns })).toThrow(
       'Expected a positive amount in column "In" on line 2'
     )
+  })
+})
+
+describe('parse with columns by position', () => {
+  it('reads a column whose name another column has, or that has none', () => {
+    let csv = 'Datum;Omschrijving;Omschrijving;;Bedrag\n3/01/2026;Kaart;Bakkerij Peeters;BE;-2,50\n'
+
+    let [transaction] = parse(csv, {
+      ...options,
+      columns: {
+        booking_date: 'Datum',
+        amount: 'Bedrag',
+        description: 1,
+        counterparty_name: 2,
+        communication: 3,
+      },
+    }).transactions
+
+    expect(transaction).toMatchObject({
+      description: 'Kaart',
+      counterparty: { name: 'Bakkerij Peeters' },
+      communication: 'BE',
+      amount: -2500,
+    })
+  })
+
+  it('counts a position in the header, below the lines above it', () => {
+    let csv = 'Rekening;BE68539007547034\nDatum;Info;Bedrag\n3/01/2026;Koffie;-2,50\n'
+
+    let { preamble, transactions } = parse(csv, {
+      ...options,
+      columns: { booking_date: 'Datum', amount: 2, description: 1 },
+    })
+
+    expect(preamble).toEqual([['Rekening', 'BE68539007547034']])
+    expect(transactions[0]).toMatchObject({ line: 3, amount: -2500, description: 'Koffie' })
+  })
+
+  it('takes the first row as the header when every column is a position', () => {
+    let { header, transactions } = parse('A;B\n3/01/2026;-2,50\n', {
+      ...options,
+      columns: { booking_date: 0, amount: 1 },
+    })
+
+    expect(header).toEqual(['A', 'B'])
+    expect(transactions.map(({ line, amount }) => ({ line, amount }))).toEqual([
+      { line: 2, amount: -2500 },
+    ])
+  })
+
+  it('reads a credit and a debit by position', () => {
+    let csv = 'Datum;Bedrag;Bedrag\n3/01/2026;;2,50\n4/01/2026;1,00;\n'
+
+    let { transactions } = parse(csv, {
+      ...options,
+      columns: { booking_date: 'Datum', amount: { credit: 1, debit: 2 } },
+    })
+
+    expect(transactions.map((row) => row.amount)).toEqual([-2500, 1000])
+  })
+
+  it.each([
+    [
+      'Datum;Bedrag\n3/01/2026;BROKEN\n',
+      { booking_date: 0, amount: 1 },
+      'Expected an amount, got "BROKEN" in column 2 on line 2',
+    ],
+    [
+      'Datum;Bedrag\n;1\n',
+      { booking_date: 0, amount: 1 },
+      'Expected a value in column 1 on line 2',
+    ],
+    [
+      'Datum;In;Out\n01/02/2026;1;1\n',
+      { booking_date: 'Datum', amount: { credit: 1, debit: 2 } },
+      'Expected an amount in either column 2 or 3, got both on line 2',
+    ],
+    [
+      'X\nDatum;Bedrag\n3/01/2026;1\n',
+      { booking_date: 'Datum', amount: 'Bedrag', description: 2 },
+      'Expected a column 3 in the header on line 2, which has 2 columns',
+    ],
+  ])('names the column by its position in an error, on %j', (csv, columns, message) => {
+    expect(() => parse(csv, { ...options, columns })).toThrow(parseError(message))
+  })
+
+  it.each([-1, 1.5, Number.NaN])('throws a plain error on a position of %d', (position) => {
+    let read = () =>
+      parse('Datum;Bedrag\n', { ...options, columns: { booking_date: 0, amount: position } })
+
+    expect(read).toThrow(
+      `Expected a column's position to be a whole number from 0, got ${position}`
+    )
+    expect(read).not.toThrow(ParseError)
   })
 })
 
