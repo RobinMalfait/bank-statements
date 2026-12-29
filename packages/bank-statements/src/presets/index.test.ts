@@ -26,7 +26,11 @@ describe.each(all.map((preset) => [preset.id, preset] as const))('%s', (id, pres
   it('names only columns of its headers', () => {
     let { amount, counterparty_address = [], ...rest } = preset.options.columns
     let names = [
-      ...(typeof amount !== 'object' ? [amount] : [amount.credit, amount.debit]),
+      ...(typeof amount !== 'object'
+        ? [amount]
+        : 'indicator' in amount
+          ? [amount.value, amount.indicator.column]
+          : [amount.credit, amount.debit]),
       ...counterparty_address,
       ...Object.values(rest),
     ]

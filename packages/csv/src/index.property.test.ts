@@ -660,7 +660,7 @@ it('finds the credit and debit columns that fill the other rows of each other', 
   )
 })
 
-it('reads a credit as itself and a debit as negative, and zero as 0', async () => {
+it('reads a credit as itself and a debit as negative, and zero as 0, from two columns or a direction', async () => {
   await fc.assert(
     fc.property(
       fc.array(
@@ -691,12 +691,38 @@ it('reads a credit as itself and a debit as negative, and zero as 0', async () =
           columns: { booking_date: 'Datum', amount: { credit: 'In', debit: 'Out' } },
         })
 
-        // `toEqual` tells `-0` and `0` apart
-        expect(transactions.map((row) => row.amount)).toEqual(
-          rows.map((row) =>
-            row.debit && row.thousandths !== 0 ? -row.thousandths : row.thousandths
-          )
+        // The same rows, with the direction in a column of its own
+        let indicated = write(
+          [
+            ['Datum', 'Bedrag', 'Af/Bij'],
+            ...rows.map((row) => {
+              let written = formatAmount(row.thousandths, ',', '', false)
+              return row.debit
+                ? ['01/02/2026', row.minus ? `-${written}` : written, 'Af']
+                : ['01/02/2026', written, 'Bij']
+            }),
+          ],
+          ';',
+          [false],
+          '\n'
         )
+        let { transactions: byIndicator } = parse(indicated, {
+          ...options,
+          columns: {
+            booking_date: 'Datum',
+            amount: {
+              value: 'Bedrag',
+              indicator: { column: 'Af/Bij', credit: 'Bij', debit: 'Af' },
+            },
+          },
+        })
+
+        // `toEqual` tells `-0` and `0` apart
+        let expected = rows.map((row) =>
+          row.debit && row.thousandths !== 0 ? -row.thousandths : row.thousandths
+        )
+        expect(transactions.map((row) => row.amount)).toEqual(expected)
+        expect(byIndicator.map((row) => row.amount)).toEqual(expected)
       }
     )
   )

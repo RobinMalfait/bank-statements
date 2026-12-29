@@ -388,6 +388,68 @@ describe('parse with columns by position', () => {
   })
 })
 
+describe('parse with the direction of the amount in another column', () => {
+  let columns = {
+    booking_date: 'Datum',
+    amount: { value: 'Bedrag', indicator: { column: 'Af/Bij', credit: 'Bij', debit: 'Af' } },
+  }
+
+  it('reads a debit as negative, with or without a minus, and a credit as itself', () => {
+    let csv =
+      'Datum;Bedrag;Af/Bij\n3/01/2026;12,50;Af\n4/01/2026;-3,00;Af\n5/01/2026;2,00; Bij \n6/01/2026;0,00;Af\n'
+
+    let { transactions } = parse(csv, { ...options, columns })
+
+    // `toEqual` tells `-0` and `0` apart
+    expect(transactions.map((row) => row.amount)).toEqual([-12500, -3000, 2000, 0])
+  })
+
+  it('reads them by position', () => {
+    let { transactions } = parse('3/01/2026;12,50;D\n', {
+      ...options,
+      header: null,
+      columns: {
+        booking_date: 0,
+        amount: { value: 1, indicator: { column: 2, credit: 'C', debit: 'D' } },
+      },
+    })
+
+    expect(transactions[0].amount).toBe(-12500)
+  })
+
+  it.each([
+    ['3/01/2026;12,50;af', 'Expected "Bij" or "Af", got "af" in column "Af/Bij" on line 2'],
+    ['3/01/2026;12,50;', 'Expected a value in column "Af/Bij" on line 2'],
+    ['3/01/2026;;Af', 'Expected a value in column "Bedrag" on line 2'],
+    [
+      '3/01/2026;-12,50;Bij',
+      'Expected a positive amount in column "Bedrag" for a credit on line 2',
+    ],
+  ])('throws on %j', (row, message) => {
+    expect(() => parse(`Datum;Bedrag;Af/Bij\n${row}\n`, { ...options, columns })).toThrow(
+      parseError(message)
+    )
+  })
+
+  it.each([
+    ['Af', 'Af'],
+    [' Af', 'Af '],
+    ['', 'Af'],
+  ])('throws a plain error on a credit %j and a debit %j', (credit, debit) => {
+    let read = () =>
+      parse('Datum;Bedrag;Af/Bij\n', {
+        ...options,
+        columns: {
+          ...columns,
+          amount: { ...columns.amount, indicator: { column: 'Af/Bij', credit, debit } },
+        },
+      })
+
+    expect(read).toThrow('Expected two different values for a credit and a debit')
+    expect(read).not.toThrow(ParseError)
+  })
+})
+
 describe('parse with the line of the header', () => {
   it('reads the header on the line given, with every row above it in the preamble', () => {
     // The first line has every name too, which is how the header is found without the option
@@ -809,10 +871,95 @@ describe('guess', () => {
   })
 
   it.each([
-    ['no sign next to a debit', '100,00;Debet', '5,00;Credit', 2],
+    ['Debet', 'Credit'],
+    ['DR', 'CR'],
+    ['Af', 'Bij'],
+  ])(
+    'reads the direction of an amount without a minus from a column of %s and %s',
+    (debit, credit) => {
+      let csv = `Datum;Bedrag;Debet/Credit\n13/12/2025;100,00;${debit}\n14/12/2025;5,00;${credit}\n`
+
+      let { options } = guess(csv)
+
+      expect(options.columns.amount).toEqual({
+        value: 'Bedrag',
+        indicator: { column: 'Debet/Credit', credit, debit },
+      })
+      expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-100000, 5000])
+    }
+  )
+
+  it.each([
+    // `parse` compares the value as it's written, so `Debet` and `DEBET` aren't the same direction
+    [
+      'a debit written two ways',
+      'Datum;Bedrag;Debet/Credit\n13/12/2025;100,00;Debet\n14/12/2025;5,00;DEBET\n15/12/2025;7,00;Credit\n',
+      2,
+    ],
+    // A zero has to have a direction too, as `parse` reads one on every row
+    [
+      'no direction on a zero',
+      'Datum;Bedrag;Af/Bij\n13/01/2026;100,00;Af\n14/01/2026;50,00;Bij\n15/01/2026;0,00;\n',
+      2,
+    ],
+    [
+      'a zero with a debit written another way',
+      'Datum;Bedrag;Af/Bij\n13/01/2026;100,00;Af\n14/01/2026;50,00;Bij\n15/01/2026;0,00;AF\n',
+      2,
+    ],
+    // A reference is no direction, and a plus says the amount is a credit
+    [
+      'a plus and a reference of D and C',
+      'Date;Amount;Reference\n13/01/2026;+1,00;D\n14/01/2026;+2,00;C\n',
+      2,
+    ],
+    [
+      'a second reference of D and C',
+      'Date;Amount;Reference;Customer Reference\n13/01/2026;1,00;ABC;D\n14/01/2026;2,00;DEF;C\n',
+      2,
+      4,
+    ],
+    [
+      'two references of D and C',
+      'Date;Amount;Reference;Reference\n13/01/2026;1,00;D;D\n14/01/2026;2,00;C;C\n',
+      2,
+    ],
+    ['a reference named Ref', 'Date;Amount;Ref\n13/01/2026;1,00;D\n14/01/2026;2,00;C\n', 2],
+    ['a reference named Ref.', 'Date;Amount;Ref.\n13/01/2026;1,00;C\n14/01/2026;2,00;D\n', 3],
+    // A name two columns have doesn't say which to read, also when it's named after both directions
+    [
+      'two columns named after both directions',
+      'Date;Amount;Debit/Credit;Debit/Credit\n13/01/2026;1,00;D;D\n14/01/2026;2,00;C;C\n',
+      2,
+    ],
+    ['a minus on a zero', 'Date;Amount;D/C\n13/01/2026;1,00;D\n14/01/2026;-0,00;C\n', 2],
+  ] as [string, string, number, number?][])(
+    'throws instead of reading the direction from another column, on %s',
+    (_, csv, line, column = 3) => {
+      expect(() => guess(csv)).toThrow(
+        parseError(
+          `Expected the sign of the amount to agree with column ${column}, which says whether it goes in or out, on line ${line}`
+        )
+      )
+    }
+  )
+
+  it('reads the direction of a zero credit, and takes it from a column named as the description', () => {
+    let csv =
+      'Date,Amount,Type,Merchant\n2026-01-13,100.00,Debit,Coffee shop\n2026-01-14,0.00,Credit,Employer Ltd\n'
+
+    let { options } = guess(csv)
+
+    expect(options.columns).toMatchObject({
+      amount: { value: 'Amount', indicator: { column: 'Type', credit: 'Credit', debit: 'Debit' } },
+      description: 'Merchant',
+    })
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-100000, 0])
+  })
+
+  it.each([
     ['a debit without a minus after one with', '-100,00;Debet', '5,00;Debet', 3],
     ['a credit with a minus', '-100,00;Debet', '-5,00;Credit', 3],
-    ['no sign next to DR', '100,00;DR', '5,00;CR', 2],
   ])('throws on an amount with %s', (_, first, second, line) => {
     let csv = `Datum;Bedrag;Debet/Credit\n13/12/2025;${first}\n14/12/2025;${second}\n`
 
@@ -854,13 +1001,14 @@ describe('guess', () => {
     [
       'after',
       'Date;Amount;Reference;Debit/Credit\n13/12/2025;10,00;Credit;Debit\n14/12/2025;2,00;Credit;Credit\n',
-      4,
+      3,
     ],
     [
       'before',
       'Date;Amount;Debit/Credit;Reference\n13/12/2025;10,00;Debit;Credit\n14/12/2025;2,00;Credit;Credit\n',
-      3,
+      4,
     ],
+    // The amount takes its direction from the column named after both, so the reference disagrees
   ])('checks a column of directions %s a reference with those words', (_, csv, column) => {
     expect(() => guess(csv)).toThrow(
       parseError(
