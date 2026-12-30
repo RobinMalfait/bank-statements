@@ -1,5 +1,5 @@
 import type { Balance, Statement } from '@robinmalfait/bank-statement-core'
-import type { Options, Table } from '@robinmalfait/csv-parser'
+import type { Options, Table, Transaction } from '@robinmalfait/csv-parser'
 import type { Message } from '@robinmalfait/mt940-parser'
 
 // How one bank uses a format, as data, so detection can score every preset against a file
@@ -14,10 +14,16 @@ export type Preset = {
     filename?: string
   }
   options: Options
-  // For a bank that writes the account's balance above the header, as Belfius does, since a CSV
-  // row has no place for it. `null` when the file leaves it empty.
-  closingBalance?(table: Table): Balance | null
+  // For a bank that writes the account only in the file name, as MeDirect does. `null` when the name
+  // isn't one of its exports.
+  account?(name: string): string | null
+  // For a bank that writes the account's balance: above the header, as Belfius does, or on every
+  // row, as MeDirect does. The balances of each statement, in their order, `null` when the file
+  // doesn't have them. Throws when they don't fit the rows.
+  balances?(table: Table, statements: Statement<Table, Transaction>[]): Balances[]
 }
+
+export type Balances = { opening: Balance | null; closing: Balance | null }
 
 // How one bank differs from the MT940 specification, as code: its `parse` and `toStatements` wrap
 // those of `@robinmalfait/mt940-parser`. Detection picks it by the sender's BIC in front of the

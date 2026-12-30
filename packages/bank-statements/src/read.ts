@@ -317,7 +317,12 @@ function readCsv(
 
 // A CSV export of only a header has no statements, because banks export that for a period without
 // transactions
-function toStatements(table: csv.Table, { account, currency }: ReadOptions, preset: Preset | null) {
+function toStatements(
+  table: csv.Table,
+  { account, currency, name }: ReadOptions,
+  preset: Preset | null
+) {
+  if (account === undefined && name !== undefined) account = preset?.account?.(name) ?? undefined
   let needs: ('account' | 'currency')[] = []
   if (account === undefined && table.transactions.some((row) => row.account === null)) {
     needs.push('account')
@@ -328,23 +333,10 @@ function toStatements(table: csv.Table, { account, currency }: ReadOptions, pres
   if (needs.length > 0) return { statements: null, needs }
   let statements = csv.toStatements(table, { account, currency })
 
-  let balance = preset?.closingBalance?.(table) ?? null
-  if (balance !== null && statements.length > 0) {
-    // The file doesn't say which account a balance above the header belongs to
-    if (statements.length > 1) {
-      throw new ParseError(
-        `Expected one account with the balance above the header, got ${statements.length}`,
-        null
-      )
-    }
-    let [statement] = statements
-    if (statement.account.currency !== balance.currency) {
-      throw new ParseError(
-        `Expected the balance above the header in the currency of the rows, got ${balance.currency}`,
-        null
-      )
-    }
-    statement.closing_balance = balance
+  let balances = preset?.balances?.(table, statements) ?? []
+  for (let [i, { opening, closing }] of balances.entries()) {
+    statements[i].opening_balance = opening
+    statements[i].closing_balance = closing
   }
 
   return { statements, needs }

@@ -4,10 +4,11 @@ import {
   ParseError,
   quote,
   type Balance,
+  type Statement,
 } from '@robinmalfait/bank-statement-core'
-import type { Table } from '@robinmalfait/csv-parser'
+import type { Table, Transaction } from '@robinmalfait/csv-parser'
 import { isCurrency, isDigit } from '../../read.ts'
-import type { Preset } from '../../types.ts'
+import type { Balances, Preset } from '../../types.ts'
 
 export const csv: Preset = {
   id: 'be/belfius/csv',
@@ -54,7 +55,7 @@ export const csv: Preset = {
       communication: 'Mededelingen',
     },
   },
-  closingBalance,
+  balances,
 }
 
 const AMOUNT = 'Laatste saldo'
@@ -121,4 +122,26 @@ function fail(name: string, expected: string, value: string): never {
     `Expected ${expected} after "${name}" above the header, got ${quote(value)}`,
     null
   )
+}
+
+// The file doesn't say which account the balance above the header belongs to. It's read even
+// without rows, so a broken one throws in an export of only a header too.
+function balances(table: Table, statements: Statement<Table, Transaction>[]): Balances[] {
+  let closing = closingBalance(table)
+  if (closing === null || statements.length === 0) {
+    return statements.map(() => ({ opening: null, closing: null }))
+  }
+  if (statements.length > 1) {
+    throw new ParseError(
+      `Expected one account with the balance above the header, got ${statements.length}`,
+      null
+    )
+  }
+  if (statements[0].account.currency !== closing.currency) {
+    throw new ParseError(
+      `Expected the balance above the header in the currency of the rows, got ${closing.currency}`,
+      null
+    )
+  }
+  return [{ opening: null, closing }]
 }

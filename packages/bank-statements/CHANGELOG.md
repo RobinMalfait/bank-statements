@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A preset for MeDirect's CSV export, `be/medirect/csv`, which takes the account from the file name and the balances from the rows, through the new `account` and `balances` of a CSV `Preset`
+
+### Changed
+
+- `closingBalance(table)` of a CSV `Preset` is now `balances(table, statements)`, which gives each statement an opening and a closing balance, so Belfius's and MeDirect's presets read their balances the same way
+
 ### Fixed
 
 - `read` reads the balance above the header of a real Belfius export, whose time has no seconds

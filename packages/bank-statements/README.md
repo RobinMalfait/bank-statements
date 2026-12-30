@@ -45,13 +45,14 @@ let { transactions } = parse(bytes, presets.be.kbc.csv.options)
 | `be/fintro/csv`             | unverified, the same file as BNP Paribas Fortis |
 | `be/ing/csv`                | unverified                                      |
 | `be/keytrade/csv`           | unverified                                      |
+| `be/medirect/csv`           | verified against the layout of an export        |
 | `be/triodos/csv`            | unverified                                      |
 | `be/crelan/csv`             | unverified                                      |
 | `intl/bunq/mt940`           | unverified                                      |
 | `intl/revolut/mt940`        | unverified                                      |
 | `intl/wise/mt940`           | unverified                                      |
 
-The CSV presets are data, exported as `presets.be`, such as `presets.be.kbc.csv`, with a `closingBalance` for a bank that writes the balance above the header, as Belfius does. The MT940 presets are a `parse` and a `toStatements` around those of `@robinmalfait/mt940-parser`, for how each bank's export differs from the specification and lays out `:86:`, exported as `presets.intl`, such as `presets.intl.bunq.mt940`. They throw on an MT942 report, which none of these banks is known to export.
+The CSV presets are data, exported as `presets.be`, such as `presets.be.kbc.csv`, with `balances` for a bank that writes the account's balance, above the header as Belfius does or on every row as MeDirect does, and an `account` for a bank that writes the account only in the file name, as MeDirect does. The MT940 presets are a `parse` and a `toStatements` around those of `@robinmalfait/mt940-parser`, for how each bank's export differs from the specification and lays out `:86:`, exported as `presets.intl`, such as `presets.intl.bunq.mt940`. They throw on an MT942 report, which none of these banks is known to export.
 
 Each preset's README says where its columns come from and what's still open. A real export, with
 its names, account numbers and communications replaced, is what turns a preset into a verified one.
