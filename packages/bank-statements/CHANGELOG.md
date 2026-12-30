@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A preset for MeDirect's CSV export, `be/medirect/csv`, which takes the account from the file name and the balances from the rows, through the new `account` and `balances` of a CSV `Preset`
+- `read` reads XLSX exports, with the format `xlsx`, and `XlsxPreset`, a preset for the sheets of a bank's spreadsheet export, read by the CSV parser's `parseRows`
+- The presets `be/argenta/xlsx` and `be/santander/xlsx`
 
 ### Changed
 

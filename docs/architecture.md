@@ -34,9 +34,10 @@ so a bundler leaves out the others, waits until an app needs a smaller bundle.
 The packages have no runtime dependencies outside this repository. CAMT's XML is read with a small
 reader of our own in `packages/core/src/xml.ts`, published as `@robinmalfait/bank-statement-core/xml`,
 because the parsers can't rely on the browser's `DOMParser` and only need elements, attributes and
-text. Reading XLSX and ZIP exports is planned:
-the same XML reader for the inside of an XLSX file, and `DecompressionStream`, which every browser,
-Node, Bun and Deno has, to unpack it.
+text. An XLSX file is a ZIP file of XML parts: `bank-statements` unpacks it with a ZIP reader
+and a DEFLATE decoder of our own, in `zip.ts` and `inflate.ts`, and reads the parts with the same
+XML reader, in `xlsx.ts`. `DecompressionStream`, which every runtime has, only decompresses
+asynchronously, and `read` is synchronous.
 
 - **A format parser** reads one format the way its specification describes it, and nothing else. It
   keeps every field the specification has, in its own types, and throws on what the specification
@@ -49,14 +50,17 @@ Node, Bun and Deno has, to unpack it.
   and the options for `csv-parser`. A bank that writes the account's balance, above the header as
   Belfius does or on every row as MeDirect does, adds `balances`, which gives each statement its
   opening and closing balance from there. A bank that writes the account only in the file name, as
-  MeDirect does, adds an `account` that reads it from there. An MT940 preset is code, an
+  MeDirect does, adds an `account` that reads it from there. An XLSX preset is data too, an
+  `XlsxPreset` with the header and the options for `csv-parser`'s `parseRows`, which reads a
+  sheet's rows as a CSV file's. An MT940 preset is code, an
   `MT940Preset` with a `parse` and `toStatements` that wrap the MT940 parser's.
 - **Detection** works out the format and the bank of a file, parses it with the best match, and says
   how sure it is: `verified` when the balances add up in one currency, or when the totals of an MT942
   report, which has no balances, count every entry in it, `likely` when a preset matched without
   balances that prove every entry is there, and `guess` when it inferred the columns of an unknown CSV. It's `read` in
-  `bank-statements`, which also works out the encoding. Working out the container, such as a ZIP or
-  an XLSX file, comes with reading those.
+  `bank-statements`, which also works out the encoding, and reads an XLSX file by its sheets: its
+  cells become text as a spreadsheet shows them, so an XLSX preset maps them as a CSV preset maps
+  a CSV file's. An XLSX file without a preset's header throws, because `guess` reads text.
 
 ## Shared types keep everything
 

@@ -12,6 +12,7 @@
   "scripts": {
     "test": "vitest run",
     "tdd": "vitest watch",
+    "bench": "node src/xlsx.bench.ts",
     "build": "rm -rf dist && bun build ./src/index.ts --outdir dist --target browser --format esm --minify --packages external && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
@@ -31,7 +32,8 @@
     "@robinmalfait/mt940-parser": "workspace:^"
   },
   "devDependencies": {
-    "fast-check": "^5.0.1"
+    "fast-check": "^5.0.1",
+    "mitata": "^1.0.34"
   },
   "publishConfig": {
     "access": "public",
