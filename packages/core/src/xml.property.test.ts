@@ -2,7 +2,7 @@ import * as fc from 'fast-check'
 import { expect, it } from 'vitest'
 import { parseWithSaxes } from './reference-parser.ts'
 import { element, parse, stringify, text, type Element, type Node } from './xml.ts'
-import { parseError } from '@robinmalfait/bank-statement-core/testing'
+import { parseError } from './testing.ts'
 
 // Names from the ranges of `[4] NameStartChar` and `[4a] NameChar`, without colons. Names that
 // start with "xml" are reserved.

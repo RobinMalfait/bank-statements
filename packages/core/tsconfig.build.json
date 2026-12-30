@@ -9,6 +9,6 @@
     "declaration": true,
     "emitDeclarationOnly": true
   },
-  "include": ["src/index.ts", "src/be.ts"],
+  "include": ["src/index.ts", "src/be.ts", "src/xml.ts"],
   "exclude": ["src/**/*.test.ts"]
 }

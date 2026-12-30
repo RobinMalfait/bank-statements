@@ -1,4 +1,4 @@
-import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
+import { growth, parseError } from './testing.ts'
 import { describe, expect, it } from 'vitest'
 import { parseWithSaxes } from './reference-parser.ts'
 import w3c from './samples/w3c.json' with { type: 'json' }

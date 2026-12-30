@@ -46,8 +46,8 @@ Supplementary data (`SplmtryData`) may hold any XML, so its envelope stays an el
 availability of balances and entries, the technical input channel, card transactions, related
 remittance information and cash deposits have fields of their own.
 
-The XML is read with a reader of our own in `src/xml.ts`, which refuses any `<!DOCTYPE>` and
-elements nested more than 256 deep.
+The XML is read with the reader of our own in `@robinmalfait/bank-statement-core/xml`, which
+refuses any `<!DOCTYPE>` and elements nested more than 256 deep.
 
 `sniff` tells whether a text looks like a camt.053 or camt.052 message, without parsing it: its
 first two elements are `Document` and `BkToCstmrStmt` or `BkToCstmrAcctRpt`, with or without a prefix
@@ -106,10 +106,6 @@ Copies in `resources/`, kept where their terms allow it:
   the ISO 20022 schemas, as genkgo/camt keeps them
 - `ISO20022_MDRPart2_BankToCustomerCashManagement_2018_2019_v1_0.pdf`: the ISO 20022 Message
   Definition Report that defines camt.053.001.08
-- `xml-1.0-fifth-edition.html`: [Extensible Markup Language (XML) 1.0 (Fifth Edition)](https://www.w3.org/TR/xml/),
-  © W3C, copied under the [W3C Document License](https://www.w3.org/copyright/document-license/)
-- `xml-names-1.0-third-edition.html`: [Namespaces in XML 1.0 (Third Edition)](https://www.w3.org/TR/xml-names/),
-  under the same license
 
 The ISO 20022 material may be reproduced freely, but these copies aren't the official source. The
 sole source of up-to-date ISO 20022 message standards is <https://www.iso20022.org/>.
@@ -136,5 +132,3 @@ Test data:
   (MIT), with what that parser reads from them. Its camt.052 version 01 sample is left out, because
   version 01 has other elements, such as `BkToCstmrAcctRptV01`, and isn't read.
 - `src/samples/febelfin.xml`: the examples of the Febelfin guideline as one statement
-- `src/samples/w3c.json`: the cases of the [W3C XML Conformance Test Suite](https://www.w3.org/XML/Test/)
-  ([xmlts20130923.tar.gz](https://www.w3.org/XML/Test/xmlts20130923.tar.gz)) that `scripts/w3c.ts` picks

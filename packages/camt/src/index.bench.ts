@@ -1,8 +1,6 @@
 import { readFileSync } from 'fs'
-import { bench, do_not_optimize, run, summary } from 'mitata'
+import { bench, do_not_optimize, run } from 'mitata'
 import { parse } from './index.ts'
-import { parseWithSaxes } from './reference-parser.ts'
-import { parse as parseXml } from './xml.ts'
 
 let febelfin = readFileSync(new URL('./samples/febelfin.xml', import.meta.url), 'utf8')
 
@@ -23,11 +21,6 @@ let large =
 
 for (let [name, contents] of Object.entries({ febelfin, large })) {
   let megabytes = (contents.length / 1024 / 1024).toFixed(2)
-
-  summary(() => {
-    bench(`${name} (${megabytes} MB): XML reader`, () => do_not_optimize(parseXml(contents)))
-    bench(`${name} (${megabytes} MB): saxes`, () => do_not_optimize(parseWithSaxes(contents)))
-  })
 
   bench(`${name} (${megabytes} MB): parse`, () => do_not_optimize(parse(contents)))
 }

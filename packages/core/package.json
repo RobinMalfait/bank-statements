@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./be": "./src/be.ts",
+    "./xml": "./src/xml.ts",
     "./testing": "./src/testing.ts"
   },
   "files": [
@@ -14,7 +15,8 @@
   "scripts": {
     "test": "vitest run",
     "tdd": "vitest watch",
-    "build": "rm -rf dist && bun build ./src/index.ts ./src/be.ts --outdir dist --target browser --format esm --minify && tsc -p tsconfig.build.json",
+    "bench": "node src/xml.bench.ts",
+    "build": "rm -rf dist && bun build ./src/index.ts ./src/be.ts ./src/xml.ts --outdir dist --target browser --format esm --splitting --minify && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
@@ -26,7 +28,9 @@
     "directory": "packages/core"
   },
   "devDependencies": {
-    "fast-check": "^5.0.1"
+    "fast-check": "^5.0.1",
+    "mitata": "^1.0.34",
+    "saxes": "^6.0.0"
   },
   "publishConfig": {
     "access": "public",
@@ -38,6 +42,10 @@
       "./be": {
         "types": "./dist/be.d.ts",
         "import": "./dist/be.js"
+      },
+      "./xml": {
+        "types": "./dist/xml.d.ts",
+        "import": "./dist/xml.js"
       }
     }
   }
