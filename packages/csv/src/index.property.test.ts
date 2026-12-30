@@ -5,6 +5,9 @@ import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import {
   decode,
   guess,
+  guessLayout,
+  guessRows,
+  guessRowsLayout,
   parse,
   parseRows,
   readRows,
@@ -506,6 +509,63 @@ it('reads rows that are already split as it reads them from a file', async () =>
       expect(read(() => parseRows(rows, rest))).toEqual(read(() => parse(text, given)))
     })
   )
+})
+
+// A guess of rows that are already split is the guess of the file they come from, with its delimiter
+it('guesses rows that are already split as it guesses them in a file', async () => {
+  let valid =
+    'Rekening BE68539007547034\n\nDatum;Omschrijving;Bedrag;Af/Bij\n01/02/2026;Koffie;1,50;Af\n\n02/02/2026;Loon;2.000,00;Bij\nTotaal;;2.001,50;\n'
+  let file = fc
+    .array(
+      fc.tuple(fc.nat({ max: valid.length - 1 }), fc.constantFrom('', ';', '\n', 'x', '9', '/')),
+      { maxLength: 3 }
+    )
+    .map((edits) =>
+      edits.reduce((text, [at, by]) => text.slice(0, at) + by + text.slice(at + 1), valid)
+    )
+  let lines = fc.record(
+    {
+      header: fc.constantFrom(undefined, undefined, 3, null, 1, 4),
+      // Mostly the Totaal row on line 7, so most files guess, and lines that start no row
+      skip: fc.oneof(
+        fc.constant<number[]>([7]),
+        fc.constant<number[]>([5, 7]),
+        fc.array(fc.nat({ max: 9 }), { maxLength: 2 }).map((skip) => skip.map((l) => l + 1))
+      ),
+    },
+    { requiredKeys: [] }
+  )
+  // The same error, which names rows instead of a file
+  let read = (run: () => unknown) => {
+    try {
+      return { result: run() }
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error
+      return {
+        error: error.message.replace('Expected rows', 'Expected a CSV file'),
+        at: error.location,
+      }
+    }
+  }
+  let guessed = 0
+  await fc.assert(
+    fc.property(file, lines, (text, given) => {
+      let rows = readRows(text, ';')
+      let fromFile = read(() => {
+        let { options, assumed } = guess(text, { ...given, delimiter: ';' })
+        let { delimiter: _, ...rest } = options
+        return { options: rest, assumed }
+      })
+      if ('result' in fromFile) guessed++
+      expect(read(() => guessRows(rows, given))).toEqual(fromFile)
+      expect(read(() => guessRowsLayout(rows, given))).toEqual(
+        read(() => ({ header: guessLayout(text, { ...given, delimiter: ';' }).header }))
+      )
+    }),
+    { numRuns: 500 }
+  )
+  // Not only the errors: the Totaal row needs `skip`, which the lines give most of the time
+  expect(guessed).toBeGreaterThan(50)
 })
 
 // Belgian account numbers: a bank code and an account, followed by 2 check digits that are the first

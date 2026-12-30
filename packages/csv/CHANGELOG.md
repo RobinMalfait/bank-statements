@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `guessRows` and `guessRowsLayout`, which guess rows that are already split, such as a sheet's, as `guess` and `guessLayout` guess a file, with `RowGiven`, `RowGuess` and `RowLayout`
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

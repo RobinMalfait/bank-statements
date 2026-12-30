@@ -216,6 +216,19 @@ let layout = guessLayout(bytes)
 let rows = readRows(bytes, layout.delimiter)
 ```
 
+`guessRows` and `guessRowsLayout` do the same for rows that are already split, such as the rows of
+a sheet, which `parseRows` reads. They take `header` and `skip`, and give the options without a
+`delimiter`, so `parseRows(rows, guessRows(rows).options)` reads the rows `guessRows` looked at. A
+guess of the rows of a file is the guess of the file with its delimiter. Rows are read as they are,
+so a sheet's rows that end at their last value have to be filled to the header's width first, as
+`parseRows` needs too, and a line without a row, such as an empty one a sheet leaves out, can't be
+skipped.
+
+```ts
+let { options } = guessRows(rows, { skip: [7] })
+let { transactions } = parseRows(rows, options)
+```
+
 ## Specification
 
 [RFC 4180](https://github.com/RobinMalfait/bank-statements/blob/main/packages/csv/resources/rfc4180.txt), from the [RFC Editor](https://www.rfc-editor.org/rfc/rfc4180),
