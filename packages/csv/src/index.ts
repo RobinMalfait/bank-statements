@@ -27,10 +27,7 @@ export type Columns = {
   booking_date: Column
   // One signed amount, two columns of which each row fills one, as in `credit;debet`, or an amount
   // whose direction is in another column, as the values it has for each, as in `12,50;Af`
-  amount:
-    | Column
-    | { credit: Column; debit: Column }
-    | { value: Column; indicator: { column: Column; credit: string; debit: string } }
+  amount: Column | { credit: Column; debit: Column } | { value: Column; indicator: Indicator }
   value_date?: Column
   currency?: Column
   // The account's balance as the bank writes it on each row
@@ -47,6 +44,12 @@ export type Columns = {
   communication?: Column
   structured_communication?: Column
 }
+
+// The column that says which way an amount went, as the values it has for a credit and a debit.
+// A file of only debits, or only credits, can give just that one: any other value throws.
+export type Indicator =
+  | { column: Column; credit: string; debit?: string }
+  | { column: Column; credit?: string; debit: string }
 
 export type Options = {
   delimiter: Delimiter
@@ -114,9 +117,9 @@ export function parse(input: string | Uint8Array, options: Options): Table {
     else if (Array.isArray(value)) for (let column of value) add(column)
     else if ('indicator' in value) {
       let { credit, debit, column } = value.indicator
-      if (credit.trim() === '' || debit.trim() === '' || credit.trim() === debit.trim()) {
+      if (credit?.trim() === '' || debit?.trim() === '' || credit?.trim() === debit?.trim()) {
         throw new Error(
-          `Expected two different values for a credit and a debit, got ${JSON.stringify(credit)} and ${JSON.stringify(debit)}`
+          `Expected a value for a credit, a debit or both, and two different ones, got ${JSON.stringify(credit)} and ${JSON.stringify(debit)}`
         )
       }
       add(value.value)
@@ -246,7 +249,7 @@ type ColumnIndexes = ReturnType<typeof indexColumns>
 type IndexedAmount =
   | Indexed
   | { credit: Indexed; debit: Indexed }
-  | { value: Indexed; indicator: Indexed; credit: string; debit: string }
+  | { value: Indexed; indicator: Indexed; credit: string | null; debit: string | null }
 
 // `where` says where the columns are, `in the header on line 3` or, without a header, `on line 1`
 function indexColumns(
@@ -301,8 +304,8 @@ function indexColumns(
         ? {
             value: indexOf(columns.amount.value),
             indicator: indexOf(columns.amount.indicator.column),
-            credit: columns.amount.indicator.credit.trim(),
-            debit: columns.amount.indicator.debit.trim(),
+            credit: columns.amount.indicator.credit?.trim() ?? null,
+            debit: columns.amount.indicator.debit?.trim() ?? null,
           }
         : { credit: indexOf(columns.amount.credit), debit: indexOf(columns.amount.debit) }
 
@@ -390,8 +393,9 @@ function readTransaction(
     let found = required(value, amount)
     let direction = required(indicator, text)
     if (direction !== credit && direction !== debit) {
+      let expected = [credit, debit].filter((value) => value !== null).map((value) => `"${value}"`)
       throw new ParseError(
-        `Expected "${credit}" or "${debit}", got ${quote(direction)} in column ${indicator.label} on line ${line}`,
+        `Expected ${expected.join(' or ')}, got ${quote(direction)} in column ${indicator.label} on line ${line}`,
         { type: 'line', line }
       )
     }

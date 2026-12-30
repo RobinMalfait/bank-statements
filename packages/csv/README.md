@@ -67,6 +67,8 @@ With `{ value, indicator: { column, credit, debit } }`, the amount is in `value`
 `indicator.column`, as the values `credit` and `debit` it has there, such as `Bij` and `Af`. Any other
 value throws, also one in another case, so a direction that isn't one of the two is never read as
 money in. A debit is money that went out, with or without a minus, and a credit with a minus throws.
+A file of only debits, or only credits, can give just that value, such as `{ column: 'Af/Bij',
+debit: 'Af' }`, and then every other value throws.
 
 ```ts
 let amount = { value: 'Bedrag', indicator: { column: 'Af/Bij', credit: 'Bij', debit: 'Af' } }
