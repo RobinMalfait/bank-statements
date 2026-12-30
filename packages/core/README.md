@@ -57,3 +57,31 @@ The CODA column names the record, such as 2.1 for the first part of a movement, 
 | `communication`               | 2.1: free communication, or communication 100 (`RF`), 101 and 102 (`BE`) or 127                    | `:86:` after the statement line                                 | `Strd/CdtrRefInf` with issuer `BBA` (`BE`) or `ISO` (`RF`), or without one when it passes their check, or the `Ustrd` lines |
 | `additional_information`      | 3.1: communication 002, from the bank                                                              | `:61:` supplementary details, on the line after it              | `TxDtls/AddtlTxInf`, or for an entry without it, `AddtlNtryInf`                                                             |
 | `details`                     | 2.1: the movements with the same sequence number                                                   |                                                                 | `TxDtls` of an entry with several, when each has an amount                                                                  |
+
+## XML
+
+`@robinmalfait/bank-statement-core/xml` reads the XML that statements use, for the CAMT parser and
+for the inside of XLSX exports: elements, attributes, text, CDATA, the predefined entities,
+character references and namespaces. It refuses any `<!DOCTYPE>`, which keeps external entities and
+entity expansion attacks out, and elements nested more than 256 deep.
+
+```ts
+import { parse } from '@robinmalfait/bank-statement-core/xml'
+
+parse('<Ccy>EUR</Ccy>') // { kind: 'element', name: 'Ccy', …, nodes: [{ kind: 'text', value: 'EUR' }] }
+```
+
+Its tests compare it with [saxes](https://github.com/lddubeau/saxes), which only the tests use, and
+`pnpm bench` compares their speed.
+
+Copies in `resources/`:
+
+- `xml-1.0-fifth-edition.html`: [Extensible Markup Language (XML) 1.0 (Fifth Edition)](https://www.w3.org/TR/xml/),
+  © W3C, copied under the [W3C Document License](https://www.w3.org/copyright/document-license/)
+- `xml-names-1.0-third-edition.html`: [Namespaces in XML 1.0 (Third Edition)](https://www.w3.org/TR/xml-names/),
+  under the same license
+
+Test data:
+
+- `src/samples/w3c.json`: the cases of the [W3C XML Conformance Test Suite](https://www.w3.org/XML/Test/)
+  ([xmlts20130923.tar.gz](https://www.w3.org/XML/Test/xmlts20130923.tar.gz)) that `scripts/w3c.ts` picks

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `@robinmalfait/bank-statement-core/xml`: the XML reader of the CAMT parser, so the XLSX reader can use it too
+
 ## [1.1.3] - 2026-12-29
 
 ### Changed

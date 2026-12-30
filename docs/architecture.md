@@ -32,8 +32,9 @@ every format, so an app that uses it ships every parser. An option that takes th
 so a bundler leaves out the others, waits until an app needs a smaller bundle.
 
 The packages have no runtime dependencies outside this repository. CAMT's XML is read with a small
-reader of our own in `packages/camt/src/xml.ts`, because the parsers can't rely on the browser's
-`DOMParser` and only need elements, attributes and text. Reading XLSX and ZIP exports is planned:
+reader of our own in `packages/core/src/xml.ts`, published as `@robinmalfait/bank-statement-core/xml`,
+because the parsers can't rely on the browser's `DOMParser` and only need elements, attributes and
+text. Reading XLSX and ZIP exports is planned:
 the same XML reader for the inside of an XLSX file, and `DecompressionStream`, which every browser,
 Node, Bun and Deno has, to unpack it.
 

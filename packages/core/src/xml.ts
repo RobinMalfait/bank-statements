@@ -9,7 +9,8 @@
 // Production numbers, such as `[40] STag`, refer to the XML specification, and `[NSC: …]` to the
 // namespace constraints.
 
-import { ParseError, quote } from '@robinmalfait/bank-statement-core'
+import { ParseError } from './error.ts'
+import { quote } from './quote.ts'
 
 const TAB = 0x09
 const LINE_BREAK = 0x0a

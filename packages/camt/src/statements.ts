@@ -24,7 +24,7 @@ import type {
   Statement as CamtStatement,
   TransactionDetails,
 } from './index.ts'
-import { elementError } from './xml.ts'
+import { elementError } from '@robinmalfait/bank-statement-core/xml'
 
 // A party's account, which can have no Id
 type CamtAccount = NonNullable<CamtStatement['related_account']>

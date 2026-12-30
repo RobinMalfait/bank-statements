@@ -19,7 +19,7 @@ import {
   toElement,
   type Element,
   type Tape,
-} from './xml.ts'
+} from '@robinmalfait/bank-statement-core/xml'
 
 export type Message = ReturnType<typeof parse>
 export type GroupHeader = Message['group_header']
@@ -49,7 +49,7 @@ const MESSAGE_PREFIX = 'urn:iso:std:iso:20022:tech:xsd:'
 
 /** An element no reader looked at, kept whole, with the path to it */
 export type Unread = { path: string; element: Element }
-export type { Element } from './xml.ts'
+export type { Element } from '@robinmalfait/bank-statement-core/xml'
 
 // An element, by its index in the tape
 type Node = number
