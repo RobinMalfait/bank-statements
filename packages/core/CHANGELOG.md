@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
 ### Added
 
 - `@robinmalfait/bank-statement-core/xml`: the XML reader of the CAMT parser, so the XLSX reader can use it too
@@ -35,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `Statement` and `Transaction` types every parser shares, `ParseError`, and helpers for amounts, dates, IBANs, creditor references and Belgian structured communications. The first release, at the version of every package in this repository
 
-[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.3...HEAD
+[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.3...v1.2.0
 [1.1.3]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.0...v1.1.1
