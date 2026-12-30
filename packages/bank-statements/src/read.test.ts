@@ -2,7 +2,7 @@ import { ParseError } from '@robinmalfait/bank-statement-core'
 import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { read } from '@robinmalfait/bank-statements'
+import { csv, read, readSheets } from '@robinmalfait/bank-statements'
 import { writeXlsx, writeZip } from './testing.ts'
 
 function sample(path: string) {
@@ -262,6 +262,82 @@ describe('XLSX', () => {
     expect(() =>
       read(workbook([{ name: 'Verrichtingen', rows: [argenta] }]), { preset: 'be/santander/xlsx' })
     ).toThrow('Expected a sheet with the header of be/santander/xlsx, got none in "Verrichtingen"')
+  })
+
+  it('gives the sheets of a workbook without a preset, for an app to map their columns', () => {
+    // A line above the table, and a row that ends at its last value, without a description
+    let file = workbook([
+      {
+        name: 'Transacties',
+        rows: [
+          ['Rekening BE68539007547034'],
+          ['Datum', 'Bedrag', 'Omschrijving'],
+          ['2026-12-24', '-1.5'],
+          ['2026-12-25', '2', 'Loon'],
+        ],
+      },
+    ])
+    expect(() => read(file)).toThrow(ParseError)
+
+    let [sheet] = readSheets(file)
+
+    expect(sheet.rows).toEqual([
+      { line: 1, cells: ['Rekening BE68539007547034', '', ''] },
+      { line: 2, cells: ['Datum', 'Bedrag', 'Omschrijving'] },
+      { line: 3, cells: ['2026-12-24', '-1.5', ''] },
+      { line: 4, cells: ['2026-12-25', '2', 'Loon'] },
+    ])
+    let { options } = csv.guessRows(sheet.rows)
+    expect(options).toMatchObject({
+      header: 2,
+      columns: { booking_date: 'Datum', amount: 'Bedrag', description: 'Omschrijving' },
+    })
+    let { transactions } = csv.parseRows(sheet.rows, options)
+    expect(transactions.map(({ amount, description }) => [amount, description])).toEqual([
+      [-1500, null],
+      [2000, 'Loon'],
+    ])
+  })
+
+  it('writes a number with 3 decimals so it is not read as a thousand', () => {
+    // A number has no thousands separator, unlike the balance written as text next to it
+    let file = writeXlsx({
+      sheets: [
+        {
+          name: 'Transacties',
+          rows: [
+            ['Datum', 'Bedrag', 'Saldo'].map((value) => ({ t: 's' as const, value })),
+            [{ t: 's', value: '2026-01-13' }, { value: '1.234' }, { t: 's', value: '1.234,56' }],
+          ],
+        },
+      ],
+    })
+
+    let [sheet] = readSheets(file)
+
+    expect(sheet.rows[1].cells[1]).toBe('1.2340')
+    // The mark of the text and of the number disagree, so the guess throws instead of reading 1234
+    expect(() => csv.guessRows(sheet.rows)).toThrow(ParseError)
+  })
+
+  it('throws on a sheet whose rows would fill more cells than it has characters', () => {
+    // One value in the last column, after many rows of one value
+    let rows = Array.from({ length: 500 }, () => [{ t: 's' as const, value: 'x' }])
+    let wide = [...Array.from({ length: 16383 }, () => null), { t: 's' as const, value: 'y' }]
+    let file = writeXlsx({ sheets: [{ name: 'Blad1', rows: [...rows, wide] }] })
+
+    expect(() => readSheets(file)).toThrow(
+      new ParseError(
+        'Expected the cells of sheet "Blad1" to fit in its size, got rows of 16384 columns',
+        null
+      )
+    )
+  })
+
+  it('throws on other bytes than an XLSX file as its sheets', () => {
+    expect(() => readSheets(new TextEncoder().encode('a;b'))).toThrow(
+      new ParseError('Expected an XLSX file, which is a ZIP file', null)
+    )
   })
 
   it('throws on a ZIP file that is no XLSX file, or on another file read as one', () => {

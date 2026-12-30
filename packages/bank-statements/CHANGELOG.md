@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `readSheets`, the sheets of an XLSX file as rows filled to each sheet's widest row, for an app that maps the columns of one without a preset with the CSV parser's `guessRows` and `parseRows`
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
