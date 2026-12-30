@@ -290,6 +290,20 @@ describe('reads an export', () => {
         parseError('Expected one account with the balance above the header, got 2')
       )
     })
+
+    it('and reads an export of only a header as no statements', () => {
+      let header = file.indexOf('\n', file.indexOf('Rekening;Boekingsdatum'))
+      let empty = file.slice(0, header + 1)
+
+      expect(read(empty)).toMatchObject({ preset: { id: 'be/belfius/csv' }, statements: [] })
+      expect(() =>
+        read(empty.replace('Laatste saldo;1.234,56 EUR', 'Laatste saldo;1.234,56'))
+      ).toThrowError(
+        parseError(
+          'Expected an amount and a currency after "Laatste saldo" above the header, got "1.234,56"'
+        )
+      )
+    })
   })
 })
 
