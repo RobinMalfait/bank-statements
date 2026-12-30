@@ -3,6 +3,7 @@ import { parseError } from '@robinmalfait/bank-statement-core/testing'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { read } from '@robinmalfait/bank-statements'
+import { writeXlsx, writeZip } from './testing.ts'
 
 function sample(path: string) {
   return readFileSync(new URL(`../../${path}`, import.meta.url))
@@ -191,4 +192,87 @@ it('reads a file with the preset it is given', () => {
   expect(() => read(sample(kbc), { preset: 'be/kbc/csv', format: 'camt' })).toThrow(
     'Preset "be/kbc/csv" reads csv, not camt'
   )
+})
+
+describe('XLSX', () => {
+  let header = [
+    'Rekening',
+    'Boekdatum',
+    'Valutadatum',
+    'Referentie',
+    'Beschrijving',
+    'Bedrag',
+    'Munt',
+  ]
+  let workbook = (sheets: { name: string; rows: string[][] }[]) =>
+    writeXlsx({
+      sheets: sheets.map(({ name, rows }) => ({
+        name,
+        rows: rows.map((row) => row.map((value) => ({ t: 's' as const, value }))),
+      })),
+    })
+  let argenta = [
+    ...header,
+    'Verrichtingsdatum',
+    'Rekening tegenpartij',
+    'Naam tegenpartij',
+    'Mededeling',
+  ]
+  let row = (account: string, amount: string) => [
+    account,
+    '2026-12-24',
+    '2026-12-24',
+    'X',
+    'Betaling',
+    amount,
+    'EUR',
+  ]
+
+  it('reads every sheet with the header of the preset, and leaves the other sheets out', () => {
+    let detection = read(
+      workbook([
+        { name: 'Info', rows: [['Exported on 2026-12-29']] },
+        { name: 'A', rows: [argenta, row('BE68539007547034', '-1.5')] },
+        { name: 'B', rows: [argenta, row('BE71096123456769', '2')] },
+      ])
+    )
+    expect(detection).toMatchObject({ format: 'xlsx', preset: { id: 'be/argenta/xlsx' } })
+    expect(detection.format === 'xlsx' && detection.parsed.map(({ sheet }) => sheet)).toEqual([
+      'A',
+      'B',
+    ])
+    expect(
+      detection.statements!.map(({ account, transactions }) => [
+        account.iban,
+        transactions.map(({ amount }) => amount),
+      ])
+    ).toEqual([
+      ['BE68539007547034', [-1500]],
+      ['BE71096123456769', [2000]],
+    ])
+  })
+
+  it('throws on a workbook without the header of a preset, with its sheets', () => {
+    expect(() => read(workbook([{ name: 'Transacties', rows: [header] }]))).toThrow(
+      new ParseError(
+        'Expected a sheet with the header of an XLSX preset, got none in "Transacties"',
+        null
+      )
+    )
+    expect(() =>
+      read(workbook([{ name: 'Verrichtingen', rows: [argenta] }]), { preset: 'be/santander/xlsx' })
+    ).toThrow('Expected a sheet with the header of be/santander/xlsx, got none in "Verrichtingen"')
+  })
+
+  it('throws on a ZIP file that is no XLSX file, or on another file read as one', () => {
+    expect(() => read(writeZip([['statement.cod', new Uint8Array(128)]]))).toThrow(
+      new ParseError('Expected an XLSX file, got a ZIP file without a workbook', null)
+    )
+    expect(() => read(new TextEncoder().encode('a;b'), { format: 'xlsx' })).toThrow(
+      new ParseError('Expected an XLSX file, which is a ZIP file', null)
+    )
+    expect(() => read('a;b', { format: 'xlsx' })).toThrow(
+      'Expected the bytes of an XLSX file, got text'
+    )
+  })
 })

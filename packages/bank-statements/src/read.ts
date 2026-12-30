@@ -1,11 +1,13 @@
-import { ParseError, type Statement } from '@robinmalfait/bank-statement-core'
+import { ParseError, quote, type Statement } from '@robinmalfait/bank-statement-core'
 import * as camt from '@robinmalfait/camt-parser'
 import * as coda from '@robinmalfait/coda-parser'
 import * as csv from '@robinmalfait/csv-parser'
 import * as mt940 from '@robinmalfait/mt940-parser'
 import { matchesFilename } from './presets/filename.ts'
 import { be, intl } from './presets/index.ts'
-import type { MT940Preset, Preset } from './presets/types.ts'
+import type { MT940Preset, Preset, XlsxPreset } from './presets/types.ts'
+import { readXlsx, type Sheet } from './xlsx.ts'
+import { isZip, readZip } from './zip.ts'
 
 // Every runtime has `TextDecoder`, with UTF-16 as the WHATWG Encoding Standard maps it
 declare class TextDecoder {
@@ -13,7 +15,7 @@ declare class TextDecoder {
   decode(input: Uint8Array): string
 }
 
-export type Format = 'coda' | 'camt' | 'mt940' | 'csv'
+export type Format = 'coda' | 'camt' | 'mt940' | 'csv' | 'xlsx'
 
 export type ReadOptions = {
   // The name of the file. A preset whose file name matches it comes first, when several presets
@@ -23,7 +25,8 @@ export type ReadOptions = {
   format?: Format
   // Read the file with this preset only, by its id, such as `be/kbc/csv`
   preset?: string
-  // For CSV exports without an account or a currency column, such as Keytrade's and Triodos's
+  // For CSV and XLSX exports without an account or a currency column, such as Keytrade's and
+  // Triodos's
   account?: string
   currency?: string
 }
@@ -81,9 +84,22 @@ export type Detection = Common &
         statements: Statement<csv.Table, csv.Transaction>[] | null
         needs: ('account' | 'currency')[]
       }
+    | {
+        format: 'xlsx'
+        preset: XlsxPreset
+        // Each sheet with the preset's header, in the order of the tabs, as the CSV parser read its
+        // rows
+        parsed: { sheet: string; table: csv.Table }[]
+        // `null` as for a CSV export
+        statements: Statement<csv.Table, csv.Transaction>[] | null
+        needs: ('account' | 'currency')[]
+      }
   )
 
-const CSV_PRESETS: Preset[] = Object.values(be).map((bank) => bank.csv)
+const CSV_PRESETS: Preset[] = Object.values(be).flatMap((bank) => ('csv' in bank ? [bank.csv] : []))
+const XLSX_PRESETS: XlsxPreset[] = Object.values(be).flatMap((bank) =>
+  'xlsx' in bank ? [bank.xlsx] : []
+)
 const MT940_PRESETS: MT940Preset[] = Object.values(intl).map((bank) => bank.mt940)
 
 // How far down a CSV preset's header can be. Belfius writes 12 lines of filters above it.
@@ -92,18 +108,33 @@ const HEADER_LINES = 50
 // Detects the format and the bank of an export, and reads it with the best match. Throws a
 // `ParseError` when no format reads it, or when the file is of a known bank or format but broken.
 export function read(input: string | Uint8Array, options: ReadOptions = {}): Detection {
-  let text = typeof input === 'string' ? input : decode(input)
-
+  let preset: Preset | MT940Preset | XlsxPreset | null = null
   if (options.preset !== undefined) {
-    let preset = [...MT940_PRESETS, ...CSV_PRESETS].find(({ id }) => id === options.preset)
-    if (preset === undefined) {
-      let ids = [...CSV_PRESETS, ...MT940_PRESETS].map(({ id }) => id)
+    preset =
+      [...MT940_PRESETS, ...CSV_PRESETS, ...XLSX_PRESETS].find(({ id }) => id === options.preset) ??
+      null
+    if (preset === null) {
+      let ids = [...CSV_PRESETS, ...XLSX_PRESETS, ...MT940_PRESETS].map(({ id }) => id)
       throw new Error(`Unknown preset "${options.preset}", expected one of: ${ids.join(', ')}`)
     }
     if (options.format !== undefined && options.format !== preset.format) {
       throw new Error(`Preset "${preset.id}" reads ${preset.format}, not ${options.format}`)
     }
-    return preset.format === 'mt940' ? readMT940(text, preset) : readCsv(text, options, preset)
+  }
+
+  // An XLSX file is a ZIP file, which only its bytes hold
+  let format = preset?.format ?? options.format
+  if (format === 'xlsx' || (format === undefined && typeof input !== 'string' && isZip(input))) {
+    if (typeof input === 'string') throw new Error('Expected the bytes of an XLSX file, got text')
+    if (!isZip(input)) throw new ParseError('Expected an XLSX file, which is a ZIP file', null)
+    return readXlsxFile(input, options, preset as XlsxPreset | null)
+  }
+
+  let text = typeof input === 'string' ? input : decode(input)
+  if (preset !== null) {
+    return preset.format === 'mt940'
+      ? readMT940(text, preset)
+      : readCsv(text, options, preset as Preset)
   }
 
   switch (options.format) {
@@ -115,6 +146,7 @@ export function read(input: string | Uint8Array, options: ReadOptions = {}): Det
       return readCamt(text)
     case 'csv':
       return readCsv(text, options, null)
+    case 'xlsx':
     case undefined:
       break
     default: {
@@ -313,6 +345,95 @@ function readCsv(
     parsed: table,
     ...toStatements(table, options, null),
   }
+}
+
+// Reads each sheet with the header of the first preset that a sheet has it of, or of the preset
+// given. A preset whose file name matches comes first, as for a CSV export.
+function readXlsxFile(
+  bytes: Uint8Array,
+  options: ReadOptions,
+  forced: XlsxPreset | null
+): Detection {
+  let { sheets } = readXlsx(readZip(bytes))
+  let candidates = (forced ? [forced] : XLSX_PRESETS)
+    .filter((preset) => sheets.some((sheet) => findHeader(sheet, preset) !== null))
+    .map((preset) => {
+      let { filename } = preset.match
+      let named =
+        filename !== undefined &&
+        options.name !== undefined &&
+        matchesFilename(filename, options.name)
+      return { preset, named }
+    })
+    .sort((a, z) => Number(z.named) - Number(a.named))
+
+  let preset = candidates[0]?.preset
+  if (preset === undefined) {
+    let names = sheets.map(({ name }) => quote(name)).join(', ')
+    throw new ParseError(
+      forced
+        ? `Expected a sheet with the header of ${forced.id}, got none in ${names || 'no sheets'}`
+        : `Expected a sheet with the header of an XLSX preset, got none in ${names || 'no sheets'}`,
+      null
+    )
+  }
+
+  let parsed: { sheet: string; table: csv.Table }[] = []
+  let statements: Statement<csv.Table, csv.Transaction>[] = []
+  let needs = new Set<'account' | 'currency'>()
+  let currency = options.currency ?? preset.currency
+  for (let sheet of sheets) {
+    let header = findHeader(sheet, preset)
+    if (header === null) continue
+    let table: csv.Table
+    try {
+      table = csv.parseRows(fit(sheet.rows, header), { ...preset.options, header: header.line })
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error
+      throw new ParseError(`${error.message} in sheet ${quote(sheet.name)}`, error.location, {
+        cause: error,
+      })
+    }
+    parsed.push({ sheet: sheet.name, table })
+    let read = toStatements(table, { ...options, currency }, null)
+    for (let need of read.needs) needs.add(need)
+    for (let statement of read.statements ?? []) statements.push(statement)
+  }
+
+  return {
+    format: 'xlsx',
+    preset,
+    confidence: 'likely',
+    checks: [],
+    problems: [],
+    parsed,
+    statements: needs.size > 0 ? null : statements,
+    needs: [...needs],
+  }
+}
+
+// The row of one of the preset's headers, among the first rows of the sheet
+function findHeader(sheet: Sheet, preset: XlsxPreset) {
+  for (let row of sheet.rows.slice(0, HEADER_LINES)) {
+    let cells = row.cells.map((cell) => cell.trim())
+    if (preset.match.headers.some((header) => sameCells(header, cells))) return row
+  }
+  return null
+}
+
+// A sheet leaves out the empty cells at the end of a row, which a CSV row has, so the rows below
+// the header get them back. A row with a value past the header keeps it, and `parseRows` throws on
+// it.
+function fit(rows: csv.Row[], header: csv.Row) {
+  let width = header.cells.length
+  return rows.map((row) =>
+    row.line > header.line && row.cells.length < width
+      ? {
+          line: row.line,
+          cells: [...row.cells, ...Array.from({ length: width - row.cells.length }, () => '')],
+        }
+      : row
+  )
 }
 
 // A CSV export of only a header has no statements, because banks export that for a period without

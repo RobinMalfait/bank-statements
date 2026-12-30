@@ -2,9 +2,13 @@ import { guess, parse, toStatements } from '@robinmalfait/csv-parser'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { presets, type Preset } from '../index.ts'
+import type { XlsxPreset } from './types.ts'
 import { matchesFilename } from './filename.ts'
 
-let all: Preset[] = Object.values(presets.be).map((bank) => bank.csv)
+let all: Preset[] = Object.values(presets.be).flatMap((bank) => ('csv' in bank ? [bank.csv] : []))
+let xlsx: XlsxPreset[] = Object.values(presets.be).flatMap((bank) =>
+  'xlsx' in bank ? [bank.xlsx] : []
+)
 
 function samples(preset: Preset) {
   let folder = new URL(`./${preset.id.split('/').slice(0, 2).join('/')}/samples/`, import.meta.url)
@@ -15,30 +19,37 @@ function samples(preset: Preset) {
   }
 }
 
-describe.each(all.map((preset) => [preset.id, preset] as const))('%s', (id, preset) => {
-  it('lives in the folder of its id', () => {
-    let [country, bank, format] = id.split('/')
-    expect(existsSync(new URL(`./${country}/${bank}/${format}.ts`, import.meta.url))).toBe(true)
-    expect(format).toBe(preset.format)
-    expect(country.toUpperCase()).toBe(preset.bank.country)
-  })
+describe.each([...all, ...xlsx].map((preset) => [preset.id, preset] as const))(
+  '%s',
+  (id, preset) => {
+    it('lives in the folder of its id', () => {
+      let [country, bank, format] = id.split('/')
+      expect(existsSync(new URL(`./${country}/${bank}/${format}.ts`, import.meta.url))).toBe(true)
+      expect(format).toBe(preset.format)
+      expect(country.toUpperCase()).toBe(preset.bank.country)
+    })
 
-  it('names only columns of its headers', () => {
-    let { amount, counterparty_address = [], ...rest } = preset.options.columns
-    let names = [
-      ...(typeof amount !== 'object'
-        ? [amount]
-        : 'indicator' in amount
-          ? [amount.value, amount.indicator.column]
-          : [amount.credit, amount.debit]),
-      ...counterparty_address,
-      ...Object.values(rest),
-    ]
-    for (let header of preset.match.headers) {
-      expect(header).toEqual(expect.arrayContaining(names))
-    }
-  })
+    it('names only columns of its headers', () => {
+      let { amount, counterparty_address = [], ...rest } = preset.options.columns
+      let names = [
+        ...(typeof amount !== 'object'
+          ? [amount]
+          : 'indicator' in amount
+            ? [amount.value, amount.indicator.column]
+            : [amount.credit, amount.debit]),
+        ...counterparty_address,
+        ...Object.values(rest),
+      ]
+      for (let header of preset.match.headers) {
+        expect(header).toEqual(expect.arrayContaining(names))
+      }
+    })
+  }
+)
 
+describe.each(
+  all.filter((preset) => samples(preset).length > 0).map((preset) => [preset.id, preset] as const)
+)('the samples of %s', (_, preset) => {
   it.each(samples(preset).map(({ name, file }) => [name, file] as const))(
     'has a sample %s with its headers and file name',
     (name, file) => {
@@ -86,5 +97,6 @@ it('matches a file name digit by digit', () => {
 })
 
 it('has a unique id for every preset', () => {
-  expect(new Set(all.map((preset) => preset.id)).size).toBe(all.length)
+  let ids = [...all, ...xlsx].map((preset) => preset.id)
+  expect(new Set(ids).size).toBe(ids.length)
 })

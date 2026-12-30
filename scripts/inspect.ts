@@ -1,10 +1,10 @@
 // Detect the format and the bank of real files, and show what is inside
 //
 // pnpm inspect <files…>                      Detect the format and the bank
-// pnpm inspect <files…> --format csv         Only read the files as coda, camt, mt940 or csv
+// pnpm inspect <files…> --format csv         Only read the files as coda, camt, mt940, csv or xlsx
 // pnpm inspect <files…> --preset be/kbc/csv  Read the files with one preset
-// pnpm inspect <files…> --account BE…        The account, for CSV exports without an account column
-// pnpm inspect <files…> --currency EUR       The currency, for CSV exports without a currency column
+// pnpm inspect <files…> --account BE…        The account, for CSV and XLSX exports without an account column
+// pnpm inspect <files…> --currency EUR       The currency, for CSV and XLSX exports without a currency column
 // pnpm inspect <files…> --sniff              Only the format, the accounts and how many statements there are
 // pnpm inspect <files…> --json               Show the result as JSON
 
@@ -24,7 +24,7 @@ import {
 import { matchesFilename } from '../packages/bank-statements/src/presets/filename.ts'
 import type * as mt940 from '../packages/mt940/src/index.ts'
 
-const FORMATS = ['coda', 'camt', 'mt940', 'csv'] as const
+const FORMATS = ['coda', 'camt', 'mt940', 'csv', 'xlsx'] as const
 type Format = (typeof FORMATS)[number]
 
 type Result = {
@@ -69,8 +69,8 @@ if (positionals.length === 0 || (format !== undefined && !FORMATS.includes(forma
 }
 
 let ids = [
-  ...Object.values(presets.be).map((bank) => bank.csv.id),
-  ...Object.values(presets.intl).map((bank) => bank.mt940.id),
+  ...Object.values(presets.be).flatMap((bank) => Object.values(bank).map((preset) => preset.id)),
+  ...Object.values(presets.intl).flatMap((bank) => Object.values(bank).map((preset) => preset.id)),
 ]
 if (values.preset !== undefined && !ids.includes(values.preset)) {
   console.error(`Unknown preset "${values.preset}", expected one of: ${ids.join(', ')}`)
@@ -149,9 +149,10 @@ function detect(name: string, bytes: Uint8Array): Result {
   }
 }
 
-// A CSV export without an account or currency column has no statements until the option gives it
+// A CSV or XLSX export without an account or currency column has no statements until the option
+// gives it
 function missing(detection: Detection) {
-  let needs = detection.format === 'csv' ? detection.needs : []
+  let needs = detection.format === 'csv' || detection.format === 'xlsx' ? detection.needs : []
   return `no ${needs.join(' or ')} column, pass ${needs.map((option) => `--${option}`).join(' and ')}`
 }
 
@@ -193,6 +194,17 @@ function reasons(name: string, detection: Detection) {
             ? 'its header and file name match'
             : 'its header matches',
         ...detection.others.map((other) => `${other.id} matches as well`),
+      ]
+    }
+    case 'xlsx': {
+      let { filename } = detection.preset.match
+      let sheets = detection.parsed.map(({ sheet }) => JSON.stringify(sheet)).join(', ')
+      return [
+        values.preset
+          ? '--preset'
+          : filename !== undefined && matchesFilename(filename, name)
+            ? `the header of sheet ${sheets} and the file name match`
+            : `the header of sheet ${sheets} matches`,
       ]
     }
     default: {
