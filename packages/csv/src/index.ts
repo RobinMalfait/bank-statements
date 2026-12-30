@@ -5,9 +5,9 @@ import {
   ParseError,
   quote,
 } from '@robinmalfait/bank-statement-core'
-import { parseCurrency, RowReader, toText, type Row } from './read.ts'
+import { checkLines, parseCurrency, RowReader, toText, type Row } from './read.ts'
 
-export { guess, type Guess } from './guess.ts'
+export { guess, type Given, type Guess } from './guess.ts'
 export { decode, readRows, type Row } from './read.ts'
 export { toStatements, type StatementOptions } from './statements.ts'
 // So an app can tell a broken file from a bug with `instanceof`, without depending on core itself
@@ -131,19 +131,8 @@ export function parse(input: string | Uint8Array, options: Options): Table {
       `Expected every column to be a position in a file without a header, got "${names[0]}"`
     )
   }
-  if (
-    typeof options.header === 'number' &&
-    (!Number.isInteger(options.header) || options.header < 1)
-  ) {
-    throw new Error(`Expected the header's line to be a whole number from 1, got ${options.header}`)
-  }
-
+  checkLines(options)
   let skip = new Set(options.skip)
-  for (let line of skip) {
-    if (!Number.isInteger(line) || line < 1) {
-      throw new Error(`Expected a line to skip to be a whole number from 1, got ${line}`)
-    }
-  }
 
   let preamble: string[][] = []
   let headerRow =

@@ -1271,6 +1271,150 @@ describe('guess', () => {
   })
 })
 
+describe('guess with what the app knows', () => {
+  it('leaves out the lines to skip, such as a total without a direction', () => {
+    let csv = [
+      'Datum;Van;Naar;Bedrag;Af/Bij;Omschrijving',
+      '13/01/2026;BE1;BE2;12,50;Af;Koffie',
+      '14/01/2026;BE1;BE2;100,00;Bij;Loon',
+      '15/01/2026;BE1;BE2;1.024,95;Af;Huur',
+      '16/01/2026;BE1;BE2;0,00;Bij;Nul',
+      '17/01/2026;BE1;BE2;5,00;Af;Thee',
+      'Totaal;;;1.137,45;;',
+    ].join('\n')
+    // The total has no direction, so the column of directions doesn't fill every row
+    expect(() => guess(csv)).toThrow(ParseError)
+
+    let { options } = guess(csv, { skip: [7] })
+
+    expect(options).toMatchObject({
+      skip: [7],
+      columns: {
+        booking_date: 'Datum',
+        amount: { value: 'Bedrag', indicator: { column: 'Af/Bij', credit: 'Bij', debit: 'Af' } },
+      },
+    })
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([
+      -12500, 100000, -1024950, 0, -5000,
+    ])
+  })
+
+  it('reads as many rows after a line it skips as without it', () => {
+    let rows = [...Array(198).fill('13/01/2026;1,00;C'), '14/01/2026;2,00;D']
+    let csv = ['Date;Amount;D/C', 'Total;0;', ...rows].join('\n')
+    // The 200th row after the header is the only debit, which a guess of only credits misses
+    let without = ['Date;Amount;D/C', ...rows].join('\n')
+
+    let { options } = guess(csv, { skip: [2] })
+
+    expect(parse(csv, options).transactions.at(-1)?.amount).toBe(-2000)
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual(
+      parse(without, guess(without).options).transactions.map((row) => row.amount)
+    )
+  })
+
+  it.each([
+    // The 200th row it reads, with the header, starts on line 200 and ends on line 201
+    ['in the last row it reads', '\n13/01/2026;2,00;"Eerste regel\nTweede regel"'],
+    ['past the end, after as many rows as it reads', '\n13/01/2026;2,00;Thee'],
+  ])('throws on a line to skip %s', (_, end) => {
+    let csv = ['Datum;Bedrag;Omschrijving', ...Array(198).fill('13/01/2026;1,00;Koffie')].join('\n')
+    expect(() => guess(`${csv}${end}`, { skip: [201] })).toThrow(
+      parseError('Expected a row below the header that starts on line 201 to skip')
+    )
+  })
+
+  it('splits the file by the header it is given, not by the lines above it', () => {
+    let csv =
+      'Account,Period,Name,Address,City,Country,Bank\nDate;Amount\n13/01/2026;-1,50\n14/01/2026;2,00\n'
+
+    let { options } = guess(csv, { header: 2 })
+
+    expect(options).toMatchObject({ delimiter: ';', header: 2 })
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-1500, 2000])
+  })
+
+  it.each([
+    ['above the header', 'Rekening\nDatum;Bedrag\n13/01/2026;-1,00\n', 1],
+    ['of the header', 'Rekening\nDatum;Bedrag\n13/01/2026;-1,00\n', 2],
+    ['in a quoted field', 'Rekening\nDatum;Bedrag;Info\n13/01/2026;-1,00;"Koffie\nmet melk"\n', 4],
+    ['past the end', 'Rekening\nDatum;Bedrag\n13/01/2026;-1,00\n', 9],
+  ])('throws on a line to skip %s, as parse does', (_, csv, line) => {
+    let message = `Expected a row below the header that starts on line ${line} to skip`
+    // With the header named, the mistake is the lines, not the guess
+    expect(() =>
+      parse(csv, {
+        ...options,
+        header: 2,
+        skip: [line],
+        columns: { booking_date: 'Datum', amount: 'Bedrag' },
+      })
+    ).toThrow(parseError(message))
+    expect(() => guess(csv, { header: 2, skip: [line] })).toThrow(parseError(message))
+  })
+
+  it('splits the file by the delimiter it is given', () => {
+    // More semicolons than commas, in the note, so the semicolon splits the most fields
+    let csv = 'Date,Amount,Note\n13/01/2026,-1.50,a;b;c;d;e\n14/01/2026,2.00,f;g;h;i;j\n'
+    expect(() => guess(csv)).toThrow(ParseError)
+
+    let { options } = guess(csv, { delimiter: ',' })
+
+    expect(options).toMatchObject({
+      delimiter: ',',
+      columns: { booking_date: 'Date', amount: 'Amount' },
+    })
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-1500, 2000])
+  })
+
+  it('throws on a file the delimiter it is given does not split', () => {
+    expect(() => guess('Datum;Bedrag\n13/01/2026;-1\n', { delimiter: ',' })).toThrow(
+      parseError('Expected a CSV file with at least two columns')
+    )
+  })
+
+  it('reads the header on the line it is given', () => {
+    // A line above the table with as many fields, which would be the header otherwise
+    let csv = 'Rekening;BE68539007547034\nDatum;Bedrag\n13/01/2026;-1,00\n14/01/2026;2,50\n'
+    expect(() => guess(csv)).toThrow(ParseError)
+
+    let { options } = guess(csv, { header: 2 })
+
+    expect(options).toMatchObject({
+      header: 2,
+      columns: { booking_date: 'Datum', amount: 'Bedrag' },
+    })
+    expect(parse(csv, options).transactions.map((row) => row.amount)).toEqual([-1000, 2500])
+  })
+
+  it('takes the header it is given as the header, even with a name written like a date', () => {
+    let csv = '01/01/2026;Bedrag\n13/01/2026;-1,00\n'
+
+    let { options } = guess(csv, { header: 1 })
+
+    expect(options).toMatchObject({
+      header: 1,
+      columns: { booking_date: '01/01/2026', amount: 'Bedrag' },
+    })
+    expect(parse(csv, options).transactions[0]).toMatchObject({ line: 2, amount: -1000 })
+  })
+
+  it('throws on a header line it is given that starts no row', () => {
+    expect(() => guess('Datum;Bedrag\n13/01/2026;-1,00\n', { header: 5 })).toThrow(
+      parseError('Expected a row that starts on line 5 as the header')
+    )
+  })
+
+  it.each([
+    [{ header: 0 }, "Expected the header's line to be a whole number from 1, got 0"],
+    [{ skip: [1.5] }, 'Expected a line to skip to be a whole number from 1, got 1.5'],
+  ])('throws a plain Error on %j, as that is the caller’s mistake', (given, message) => {
+    let csv = 'Datum;Bedrag\n13/01/2026;-1,00\n'
+    expect(() => guess(csv, given)).toThrow(message)
+    expect(() => guess(csv, given)).not.toThrow(ParseError)
+  })
+})
+
 describe('toStatements', () => {
   let columns = {
     account: 'Rekening',
