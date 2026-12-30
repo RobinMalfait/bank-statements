@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `guess` takes what an app knows of a file, the `delimiter`, the `header` line and the lines to `skip`, as `Given`, and gives them back in `options`
+- `guessLayout`, the delimiter and the header line of a file, also when `guess` can't find its columns
 
 ## [1.1.3] - 2026-12-29
 

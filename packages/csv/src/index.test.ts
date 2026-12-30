@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { growth, parseError } from '@robinmalfait/bank-statement-core/testing'
-import { decode, guess, parse, ParseError, readRows, toStatements, type Options } from '.'
+import {
+  decode,
+  guess,
+  guessLayout,
+  parse,
+  ParseError,
+  readRows,
+  toStatements,
+  type Options,
+} from '.'
 
 let options: Options = {
   delimiter: ';',
@@ -1412,6 +1421,51 @@ describe('guess with what the app knows', () => {
     let csv = 'Datum;Bedrag\n13/01/2026;-1,00\n'
     expect(() => guess(csv, given)).toThrow(message)
     expect(() => guess(csv, given)).not.toThrow(ParseError)
+  })
+})
+
+describe('guessLayout', () => {
+  it('splits a file whose columns guess cannot find', () => {
+    // The amount has no name, so the user maps it by its position
+    let csv = 'Datum,,Omschrijving\n13/01/2026,-1.50,Koffie\n14/01/2026,2.00,Thee\n'
+    expect(() => guess(csv)).toThrow(
+      parseError('Expected a column with amounts in the header on line 1, which has 3 columns')
+    )
+
+    let layout = guessLayout(csv)
+
+    expect(layout).toEqual({ delimiter: ',', header: 1 })
+    expect(readRows(csv, layout.delimiter)[1].cells).toEqual(['13/01/2026', '-1.50', 'Koffie'])
+    let { transactions } = parse(csv, {
+      ...layout,
+      decimal: '.',
+      date: { order: 'DMY', separator: '/' },
+      columns: { booking_date: 'Datum', amount: 1, description: 'Omschrijving' },
+    })
+    expect(transactions.map((row) => row.amount)).toEqual([-1500, 2000])
+  })
+
+  it.each([
+    [
+      'a header below the lines above the table',
+      'Rekening BE68539007547034\n\nDatum;Bedrag\n13/01/2026;-1,00\n',
+      { delimiter: ';', header: 3 },
+    ],
+    ['no header', '13/01/2026\t-1.00\n14/01/2026\t2.00\n', { delimiter: '\t', header: null }],
+  ])('gives the delimiter and the header of a file with %s', (_, csv, layout) => {
+    expect(guessLayout(csv)).toEqual(layout)
+  })
+
+  it('takes what it is given', () => {
+    // More semicolons than commas, in the note, so the semicolon splits the most fields
+    let csv = 'Date,Amount,Note\n13/01/2026,-1.50,a;b;c;d;e\n14/01/2026,2.00,f;g;h;i;j\n'
+
+    expect(guessLayout(csv).delimiter).toBe(';')
+    expect(guessLayout(csv, { delimiter: ',' })).toEqual({ delimiter: ',', header: 1 })
+    expect(guessLayout(csv, { delimiter: ',', header: null })).toEqual({
+      delimiter: ',',
+      header: null,
+    })
   })
 })
 
