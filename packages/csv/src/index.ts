@@ -97,9 +97,24 @@ export type Transaction = {
   cells: string[]
 }
 
+// The options for rows that are already split, as a spreadsheet's are
+export type RowOptions = Omit<Options, 'delimiter'>
+
 export function parse(input: string | Uint8Array, options: Options): Table {
+  return readTable(new RowReader(toText(input), options.delimiter), options)
+}
+
+// Reads rows that are already split, such as the rows of a sheet, as `parse` reads those of a CSV
+// file. Each row's `line` is the line its errors name and `header` and `skip` refer to.
+export function parseRows(rows: Row[], options: RowOptions): Table {
+  let i = 0
+  return readTable({ next: () => rows[i++] ?? null }, options)
+}
+
+type Rows = { next(): Row | null }
+
+function readTable(reader: Rows, options: RowOptions): Table {
   let { columns } = options
-  let reader = new RowReader(toText(input), options.delimiter)
 
   // Without the `header` option, the names find the header: the first row with all of them
   let names: string[] = []
@@ -209,7 +224,7 @@ export function parse(input: string | Uint8Array, options: Options): Table {
 
 // The row on the line given, or the first row with every name, with the rows above it in `preamble`
 function findHeader(
-  reader: RowReader,
+  reader: Rows,
   names: string[],
   line: number | undefined,
   preamble: string[][]
@@ -333,7 +348,7 @@ function readTransaction(
   { line, cells }: Row,
   column: ColumnIndexes,
   width: number,
-  options: Options,
+  options: RowOptions,
   dates: Map<string, string>
 ): Transaction | null {
   // Exports end with, or separate their sections by, lines without any value

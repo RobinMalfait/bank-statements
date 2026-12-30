@@ -40,6 +40,25 @@ let rows = readRows(bytes, ';', 20)
 rows[0] // { line: 1, cells: ['Datum', 'Bedrag', 'Omschrijving'] }
 ```
 
+`parseRows` reads rows that are already split, such as the rows of a spreadsheet, the way `parse`
+reads a file, with the same options except the `delimiter`. Each row's `line` is the line its
+errors name, and the one `header` and `skip` refer to.
+
+```ts
+let table = parseRows(
+  [
+    { line: 1, cells: ['Datum', 'Bedrag'] },
+    { line: 2, cells: ['2026-12-24', '-12.5'] },
+  ],
+  {
+    decimal: '.',
+    date: { order: 'YMD', separator: '-' },
+    columns: { booking_date: 'Datum', amount: 'Bedrag' },
+  }
+)
+table.transactions[0].amount // -12500
+```
+
 ## Columns
 
 | Column                     | Value                                                                       |

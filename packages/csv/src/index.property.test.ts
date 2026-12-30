@@ -6,6 +6,7 @@ import {
   decode,
   guess,
   parse,
+  parseRows,
   readRows,
   toStatements,
   type Columns,
@@ -462,6 +463,48 @@ it('either parses a valid file with one character changed or throws an error tha
         expectOwnError(() => guess(text))
       }
     )
+  )
+})
+
+// The rows of a spreadsheet come split already, and read as the same rows of a CSV file do
+it('reads rows that are already split as it reads them from a file', async () => {
+  let valid = 'Datum;In;Out;Saldo\n01/02/2026;1,50;;10,00\n\n02/02/2026;;"-2,00";8,00\n'
+  let file = fc.oneof(
+    fc
+      .tuple(fc.nat({ max: valid.length - 1 }), fc.constantFrom('', ';', '\n', 'x', '9', '"'))
+      .map(([at, replacement]) => valid.slice(0, at) + replacement + valid.slice(at + 1)),
+    fc
+      .array(fc.constantFrom('Datum', 'In', 'Out', 'Saldo', '01/02/2026', '1,50', ';', '\n'), {
+        maxLength: 30,
+      })
+      .map((parts) => parts.join(''))
+  )
+  let lines = fc.record(
+    {
+      header: fc.constantFrom(undefined, 1, 2),
+      skip: fc.array(fc.nat({ max: 5 }), { maxLength: 2 }),
+    },
+    { requiredKeys: [] }
+  )
+  await fc.assert(
+    fc.property(file, lines, (text, { header, skip }) => {
+      let given: Options = { ...options, header, skip: skip?.map((line) => line + 1) }
+      let { delimiter, ...rest } = given
+      let rows: ReturnType<typeof readRows>
+      try {
+        rows = readRows(text, delimiter)
+      } catch {
+        return
+      }
+      let read = (run: () => unknown) => {
+        try {
+          return { table: run() }
+        } catch (error) {
+          return { error }
+        }
+      }
+      expect(read(() => parseRows(rows, rest))).toEqual(read(() => parse(text, given)))
+    })
   )
 })
 
