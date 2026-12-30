@@ -834,6 +834,96 @@ describe('guess', () => {
     }
   )
 
+  it('finds the header below lines padded to its width', () => {
+    let csv = [
+      'Boekingsdatum vanaf;01/01/2026;;;',
+      'Bedrag vanaf;100;;;',
+      'Laatste saldo;1.234,56 EUR;;;',
+      'Datum/uur van het laatste saldo;31/01/2026 10:00;;;',
+      ';;;;',
+      'Rekening;Boekingsdatum;Bedrag;Devies;Omschrijving',
+      'BE68539007547034;28/01/2026;-8,40;EUR;Koffie',
+      'BE68539007547034;27/01/2026;-1.120,00;EUR;Huur',
+    ].join('\r\n')
+
+    let { options } = guess(csv)
+
+    expect(options.header).toBe(6)
+    expect(options.columns).toEqual({
+      account: 'Rekening',
+      booking_date: 'Boekingsdatum',
+      amount: 'Bedrag',
+      currency: 'Devies',
+      description: 'Omschrijving',
+    })
+  })
+
+  it.each([
+    'Datum;Bedrag;;;\n13/01/2026;-1,50;Koffie;EUR;BE68539007547034\n14/01/2026;2,00;Thee;EUR;BE68539007547034\n',
+    'Datum;Bedrag;;;\n;;;;\n13/01/2026;-1,50;Koffie;EUR;BE68539007547034\n',
+  ])('reads a header that names fewer than half of its columns as one, in %j', (csv) => {
+    expect(guessLayout(csv).header).toBe(1)
+    expect(guess(csv).options.columns).toMatchObject({ booking_date: 'Datum', amount: 'Bedrag' })
+  })
+
+  it.each([
+    [
+      'Date;Amount;\nPending;N/A;Coffee\n2026-01-17;2.00;Tea\n',
+      'Expected amounts with the decimal mark of the others in column 2, which is named as the amount, on line 2',
+    ],
+    [
+      'Datum;Bedrag;;;\nPending;N/A;Coffee;EUR;BE68539007547034\n13/01/2026;-1,50;Tea;EUR;BE68539007547034\n',
+      'Expected amounts with the decimal mark of the others in column 2, which is named as the amount, on line 2',
+    ],
+    [
+      ';15.00;\nPending;N/A;Coffee\n2026-01-17;2.00;Tea\n',
+      'Expected a column with dates in the header on line 1, which has 3 columns',
+    ],
+    [
+      ';;\nPending;N/A;Coffee\n2026-01-17;2.00;Tea\n',
+      'Expected a column with dates in the header on line 1, which has 3 columns',
+    ],
+    [
+      'Pending;;\nPending;N/A;Coffee\n2026-01-17;2.00;Tea\n',
+      'Expected a column with dates in the header on line 1, which has 3 columns',
+    ],
+    [
+      'When;Amount;;;\n2026-01-13;1.00;;;\nDate;Amount;;;\n2026-01-14;2.00;;;\n',
+      'Expected amounts with the decimal mark of the others in column 2, which is named as the amount, on line 3',
+    ],
+    [
+      'When;Amount;;;;;\nPending;N/A;Coffee;;;;\nDate;Amount;;;;;\n2026-01-14;2.00;Tea;;;;\n',
+      'Expected amounts with the decimal mark of the others in column 2, which is named as the amount, on line 2',
+    ],
+  ])(
+    'never takes a row without the names of a date and an amount for the header below padding, on %j',
+    (csv, message) => {
+      expect(() => guess(csv)).toThrow(parseError(message))
+    }
+  )
+
+  it.each(['2026-01-13;1.00;;;\n2026-01-14;2.00;Datum;Bedrag;\n2026-01-15;3.00;;;\n'])(
+    'reads a file without a header whose transactions name a date and an amount, in %j',
+    (csv) => {
+      let { options } = guess(csv)
+
+      expect(options.header).toBeNull()
+      expect(parse(csv, options).transactions.map((row) => row.line)).toEqual(
+        csv
+          .trim()
+          .split('\n')
+          .map((_, i) => i + 1)
+      )
+    }
+  )
+
+  it('reads the header above a transaction that names a date and an amount in its text', () => {
+    let csv = 'When;Value;;;\n2026-01-13;1.00;Software update;Credit;\n2026-01-14;2.00;;;\n'
+
+    expect(guessLayout(csv).header).toBe(1)
+    expect(parse(csv, guess(csv).options).transactions.map((row) => row.line)).toEqual([2, 3])
+  })
+
   it('gives the line of a header after blank lines', () => {
     expect(guess('\nDatum;Bedrag\n13/01/2026;-12,50\n').options.header).toBe(2)
   })

@@ -756,9 +756,10 @@ export function guessLayout(input: string | Uint8Array, given: Given = {}): Layo
 }
 
 // The delimiter and the number of fields of the rows that hold the most fields together. The
-// header is the first of those rows, so the summary some banks write above it is left out, even
-// when it has more lines than the table, as Belfius's filters can. What the app gives is taken as
-// it is, and the lines it skips are left out, as `parse` leaves them out.
+// header is the first of those rows, or the first that names a date and an amount below padding, so
+// the summary some banks write above it is left out, even when it has more lines than the table, as
+// Belfius's filters can. What the app gives is taken as it is, and the lines it skips are left out,
+// as `parse` leaves them out.
 function findLayout(text: string, given: Given) {
   let skip = new Set(given.skip)
   // As `parse` throws on them, so a guess doesn't give options it refuses
@@ -828,13 +829,23 @@ function findLayout(text: string, given: Given) {
     at = rows.findIndex((row) => !isBlankRow(row))
     header = null
   } else {
-    at = rows.findIndex((row) => row.cells.length === widest)
-    let first = rows[at]
+    let wide = rows.filter((row) => row.cells.length === widest)
+    // Lines above the table can have as many fields as its header, as Belfius pads its filters
+    // with `;`. They're skipped only up to a row without a date that names a date and an amount
+    // column, so a header or a transaction is never taken for padding.
+    let named: Row | undefined
+    for (let row of wide) {
+      if (!hasDate(row) && namesDateAndAmount(row)) {
+        named = row
+        break
+      }
+      if (!isBlankRow(row) && !isPadding(row)) break
+    }
+    let first = named ?? wide[0]
+    at = rows.indexOf(first)
     // A first row with a date is a transaction, so the file has no header. Its rows then have to
     // start on the first line, as `parse` reads every row of a file without a header.
-    let isData = first.cells.some((cell) =>
-      DATE_FORMATS.some((format) => isDateIn(cell.trim(), format))
-    )
+    let isData = hasDate(first)
     // Blank lines above the rows don't count, as `parse` leaves them out
     if (isData && rows.slice(0, at).some((row) => !isBlankRow(row)))
       throw new ParseError(`Expected a header with column names on line ${first.line}`, {
@@ -887,6 +898,40 @@ function readSample(text: string, delimiter: Delimiter, skip: Set<number>, heade
 
 function isBlankRow(row: Row) {
   return row.cells.every((cell) => cell.trim() === '')
+}
+
+function hasDate(row: Row) {
+  return row.cells.some((cell) => isDateCell(cell.trim()))
+}
+
+// A line of filters such as `Laatste saldo;1.234,56 EUR;;;;;;;;;;;;;`: a label, then nothing or a
+// value with a digit, such as a date or an amount, and then only empty cells. A filter on a name or
+// a communication is text, and stops the search, as it can't be told apart from a transaction.
+function isPadding(row: Row) {
+  let [label, value] = row.cells.map((cell) => cell.trim())
+  if (row.cells.length < 3 || !hasLetter(label) || isDateCell(label)) return false
+  let digit = false
+  for (let i = 0; i < value.length; i++) if (isDigit(value.charCodeAt(i))) digit = true
+  if (value !== '' && !digit) return false
+  return row.cells.slice(2).every((cell) => cell.trim() === '')
+}
+
+function isDateCell(value: string) {
+  return DATE_FORMATS.some((format) => isDateIn(value, format))
+}
+
+const DATES = new Set<Role>(['booking_date', 'value_date'])
+const AMOUNTS = new Set<Role>(['amount', 'credit', 'debit'])
+
+// A cell that `NAMES` reads as a date and another as an amount, without a balance counting as one
+function namesDateAndAmount(row: Row) {
+  let roles = row.cells.map((cell) => {
+    let name = normalize(cell)
+    return NAMES.find(([, , pattern]) => matches(name, pattern))?.[0]
+  })
+  return (
+    roles.some((role) => role && DATES.has(role)) && roles.some((role) => role && AMOUNTS.has(role))
+  )
 }
 
 // The last mark in an amount is its decimal mark when the other one comes before it, or when it's
