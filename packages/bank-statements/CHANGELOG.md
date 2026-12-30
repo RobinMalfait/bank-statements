@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `read` reads the balance above the header of a real Belfius export, whose time has no seconds
+
 ## [1.1.3] - 2026-12-29
 
 ### Added

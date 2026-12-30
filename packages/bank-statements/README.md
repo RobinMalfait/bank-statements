@@ -40,7 +40,7 @@ let { transactions } = parse(bytes, presets.be.kbc.csv.options)
 | Preset                      | Sure?                                           |
 | --------------------------- | ----------------------------------------------- |
 | `be/kbc/csv`                | verified against the header of an export        |
-| `be/belfius/csv`            | unverified                                      |
+| `be/belfius/csv`            | verified against two exports                    |
 | `be/bnp-paribas-fortis/csv` | unverified                                      |
 | `be/fintro/csv`             | unverified, the same file as BNP Paribas Fortis |
 | `be/ing/csv`                | unverified                                      |
