@@ -63,7 +63,7 @@ const DATE = 'Datum/uur van het laatste saldo'
 // The balance at the time of the export, in the filters above the header:
 //
 // Laatste saldo;1.234,56 EUR
-// Datum/uur van het laatste saldo;31/01/2026 10:00:00
+// Datum/uur van het laatste saldo;31/01/2026 10:00
 //
 // Its time stays in `preamble`, as a balance has only a date.
 function closingBalance(table: Table): Balance | null {
@@ -91,7 +91,7 @@ function readAmount(value: string) {
   }
 }
 
-// `31/01/2026 10:00:00`
+// `31/01/2026 10:00`
 function readDate(value: string) {
   let space = value.indexOf(' ')
   if (space === -1 || !isTime(value.slice(space + 1))) fail(DATE, 'a date and a time', value)
@@ -105,14 +105,14 @@ function readDate(value: string) {
 
 const COLON = 0x3a
 
-// `10:00:00`
+// `10:00`, without seconds
 function isTime(value: string) {
-  if (value.length !== 8) return false
+  if (value.length !== 5) return false
   for (let i = 0; i < value.length; i++) {
     let char = value.charCodeAt(i)
-    if (i === 2 || i === 5 ? char !== COLON : !isDigit(char)) return false
+    if (i === 2 ? char !== COLON : !isDigit(char)) return false
   }
-  return true
+  return Number(value.slice(0, 2)) <= 23 && Number(value.slice(3)) <= 59
 }
 
 // Nothing in the table says which line the filters are on, so the error names the line instead
