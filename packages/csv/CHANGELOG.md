@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+### Changed
+
+- No changes. Released at the version of every package in this repository
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
@@ -58,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `parse` for the CSV exports of banks with the columns given, `guess` for the columns of an unknown export, `decode`, and `toStatements`. The first release, at the version of every package in this repository
 
-[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.3.0...HEAD
+[unreleased]: https://github.com/RobinMalfait/bank-statements/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/RobinMalfait/bank-statements/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/RobinMalfait/bank-statements/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.3...v1.2.0
 [1.1.3]: https://github.com/RobinMalfait/bank-statements/compare/v1.1.2...v1.1.3
