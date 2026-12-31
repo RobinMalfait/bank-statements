@@ -256,6 +256,22 @@ importers:
         specifier: ^1.0.34
         version: 1.0.34
 
+  packages/broker-trades:
+    dependencies:
+      '@robinmalfait/bank-statement-core':
+        specifier: workspace:^
+        version: link:../core
+      '@robinmalfait/bank-statements':
+        specifier: workspace:^
+        version: link:../bank-statements
+    devDependencies:
+      fast-check:
+        specifier: ^5.0.1
+        version: 5.0.1
+      mitata:
+        specifier: ^1.0.34
+        version: 1.0.34
+
   packages/camt:
     dependencies:
       '@robinmalfait/bank-statement-core':
