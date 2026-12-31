@@ -347,6 +347,16 @@ function readCsv(
   }
 }
 
+// The sheets of an XLSX file, for an app that maps the columns of one without a preset, with the CSV
+// parser's `guessRows` and `parseRows`. A sheet ends a row at its last value, so each row gets
+// empty cells up to the sheet's widest row, which those read as a table. A row without values is
+// left out, as in a sheet's rows. A number with 3 decimals gets a fourth, `0`, so `1.234` isn't
+// read as a thousand.
+export function readSheets(bytes: Uint8Array): Sheet[] {
+  if (!isZip(bytes)) throw new ParseError('Expected an XLSX file, which is a ZIP file', null)
+  return readXlsx(readZip(bytes), { table: true }).sheets
+}
+
 // Reads each sheet with the header of the first preset that a sheet has it of, or of the preset
 // given. A preset whose file name matches comes first, as for a CSV export.
 function readXlsxFile(

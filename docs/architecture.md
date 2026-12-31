@@ -60,7 +60,9 @@ asynchronously, and `read` is synchronous.
   balances that prove every entry is there, and `guess` when it inferred the columns of an unknown CSV. It's `read` in
   `bank-statements`, which also works out the encoding, and reads an XLSX file by its sheets: its
   cells become text as a spreadsheet shows them, so an XLSX preset maps them as a CSV preset maps
-  a CSV file's. An XLSX file without a preset's header throws, because `guess` reads text.
+  a CSV file's. `read` throws on an XLSX file without a preset's header, rather than guess it, as
+  an app maps such a file by hand: `readSheets` gives its sheets as rows, which the CSV parser's
+  `guessRows` and `parseRows` read as `guess` and `parse` read a CSV file.
 
 ## Shared types keep everything
 

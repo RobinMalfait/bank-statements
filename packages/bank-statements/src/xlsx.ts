@@ -38,7 +38,7 @@ declare class TextDecoder {
 export type Sheet = {
   name: string
   // Each row's `line` is its number in the sheet, as a spreadsheet shows it. A row without values
-  // is left out, and a row ends at its last value.
+  // is left out. A row ends at its last value, or for `readSheets`, at the sheet's widest row.
   rows: Row[]
 }
 
@@ -71,7 +71,10 @@ const MINUS = 0x2d
 const DOT = 0x2e
 const UNDERSCORE = 0x5f
 
-export function readXlsx(zip: Zip): Workbook {
+// For an app that maps a sheet's columns, `table` fills every row to the sheet's widest, and writes a
+// number with 3 decimals with a fourth, `0`, so `1.234` can't be read as a thousand: a number has
+// no thousands separator, but text in the same sheet can.
+export function readXlsx(zip: Zip, { table = false }: { table?: boolean } = {}): Workbook {
   let path = officeDocument(zip)
   if (path === null) {
     throw new ParseError('Expected an XLSX file, got a ZIP file without a workbook', null)
@@ -121,7 +124,15 @@ export function readXlsx(zip: Zip): Workbook {
     let text = readText(zip, target.path)
     sheets.push({
       name,
-      rows: readSheet(tapeOf(text, target.path), text.length, name, strings, formats, date1904),
+      rows: readSheet(
+        tapeOf(text, target.path),
+        text.length,
+        name,
+        strings,
+        formats,
+        date1904,
+        table
+      ),
     })
   }
   return { sheets }
@@ -404,7 +415,8 @@ function readSheet(
   sheet: string,
   strings: string[],
   formats: DateFormat[],
-  date1904: boolean
+  date1904: boolean,
+  table: boolean
 ): Row[] {
   let rows: Row[] = []
   // A hostile file could write one cell far to the right on each row, and every cell before it
@@ -461,6 +473,7 @@ function readSheet(
         strings,
         formats,
         date1904,
+        table,
         () => `in cell ${reference ?? `${columnName(column)}${number}`} of sheet ${quote(sheet)}`,
         where
       )
@@ -477,6 +490,22 @@ function readSheet(
     }
     if (cells.length > 0) rows.push({ line: number, cells })
   }
+  if (!table) return rows
+
+  // The empty cells that fill the rows count against the same budget, as a row far to the right
+  // would fill every other one
+  let width = 0
+  for (let row of rows) if (row.cells.length > width) width = row.cells.length
+  for (let row of rows) {
+    budget -= width - row.cells.length
+    if (budget < 0) {
+      throw new ParseError(
+        `Expected the cells of sheet ${quote(sheet)} to fit in its size, got rows of ${width} columns`,
+        null
+      )
+    }
+    while (row.cells.length < width) row.cells.push('')
+  }
   return rows
 }
 
@@ -488,6 +517,7 @@ function readCell(
   strings: string[],
   formats: DateFormat[],
   date1904: boolean,
+  table: boolean,
   where: () => string,
   location: Location
 ): string {
@@ -520,7 +550,7 @@ function readCell(
         throw new ParseError(`Expected a number, got ${quote(value)} ${where()}`, location)
       }
       let format = formats[style] ?? null
-      if (format === null) return number
+      if (format === null) return table && decimals(number) === 3 ? `${number}0` : number
       let date = toDate(Number(number), format, date1904)
       if (date === null) {
         throw new ParseError(
@@ -550,6 +580,11 @@ function readCell(
     default:
       throw new ParseError(`Expected a cell type, got ${quote(type)} ${where()}`, location)
   }
+}
+
+function decimals(number: string) {
+  let point = number.indexOf('.')
+  return point === -1 ? 0 : number.length - point - 1
 }
 
 // A number as a spreadsheet stores it, `xsd:double`, such as `-48.17`, `12.340000000000003` or
