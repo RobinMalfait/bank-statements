@@ -9,22 +9,25 @@ packages/mt940            @robinmalfait/mt940-parser: SWIFT MT940 statements and
                           reports
 packages/bank-statements  @robinmalfait/bank-statements: everything in one package: the presets,
                           every parser, and `read`, which reads any export
+packages/broker-trades    @robinmalfait/broker-trades: the trades of broker exports, such as Saxo's
 packages/core             @robinmalfait/bank-statement-core: the shared types and helpers
 scripts/inspect.ts        pnpm inspect: detects the format and the preset of real files
 ```
 
 The packages are released together, with the same version, one tag (`v1.1.0`) and a changelog
 each. The CODA parser was on npm as `coda-parser` up to 1.0.1, from before the rename. The
-repository only holds bank statement formats and how banks use them. Parsers for anything else
-belong elsewhere.
+repository holds bank statement formats and how banks use them, and the trades of broker exports.
+Parsers for anything else belong elsewhere.
 
 ## Packages depend in one direction
 
 `core` depends on nothing. A format parser depends on `core` only. `bank-statements` depends on the
-format parsers and `core`. So a parser can be used on its own, and installing
+format parsers and `core`. `broker-trades` depends on `bank-statements`, for its XLSX reader, and
+`core`. So a parser can be used on its own, and installing
 `@robinmalfait/coda-parser` doesn't pull in CAMT.
 
-`bank-statements` is the one package to install for everything. It re-exports every parser, such as
+`bank-statements` is the one package to install for bank statements. It re-exports every parser of
+bank statements, such as
 `import { coda, camt } from '@robinmalfait/bank-statements'`, and the core types, and has `read`,
 which detects the format and the bank of a file. It depends on the other packages instead of
 bundling their code, so an app that also installs `coda-parser` gets one copy of it. `read` tries
@@ -92,6 +95,9 @@ Floats can't represent most decimal fractions, so `0.1 + 0.2` would be `0.300000
   `0` with `===`, but not with `Object.is` or a test's `toEqual`, so a zero debit would read
   differently from the same zero in another format.
 - Rates, percentages and quantities are regular decimal numbers, since they aren't money.
+- A trade's quantity, price and exchange rate in `broker-trades` are decimal strings, such as
+  `'12.345'`, because a quantity can be a fraction and a price can have more decimals than an
+  amount, and a holding adds up many of them.
 
 ## Dates
 

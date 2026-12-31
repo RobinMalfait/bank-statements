@@ -1,6 +1,6 @@
 # Bank statements
 
-Parsers for bank statement exports, published as separate npm packages.
+Parsers for bank statement and broker exports, published as separate npm packages.
 
 | Package                                                       | Format                                                                                                                                                     |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -10,8 +10,9 @@ Parsers for bank statement exports, published as separate npm packages.
 | [`@robinmalfait/csv-parser`](./packages/csv)                  | The CSV exports of banks, with the columns given or guessed, and rows that are already split, such as a spreadsheet's                                      |
 | [`@robinmalfait/mt940-parser`](./packages/mt940)              | SWIFT MT940 statements and MT942 interim reports                                                                                                           |
 | [`@robinmalfait/bank-statements`](./packages/bank-statements) | Reading any export with its format and bank detected, XLSX ones only with a bank's preset, the presets of specific banks, every parser and the core types  |
+| [`@robinmalfait/broker-trades`](./packages/broker-trades)     | The trades of broker exports, with their instrument, quantity, price and costs: Saxo's detailed account statement                                          |
 
-This repository only holds bank statement formats, such as CODA, CAMT, MT940 and the CSV and XLSX exports of banks, and presets for how specific banks use them. Parsers for anything else belong elsewhere.
+This repository holds bank statement formats, such as CODA, CAMT, MT940 and the CSV and XLSX exports of banks, presets for how specific banks use them, and the trades of broker exports. Parsers for anything else belong elsewhere.
 
 ## Development
 

@@ -4,7 +4,8 @@
   "description": "Read bank statement exports and detect their format and bank",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "files": [
     "dist"
