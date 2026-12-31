@@ -172,16 +172,40 @@ read each other's source directly, without building first.
 ## Releasing
 
 Releases are manual, and every package gets the same version, also one that didn't change, so an
-app never has to work out which versions go together. Bump the version of each package, update each
-`CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com) format, then publish and tag
-them:
+app never has to work out which versions go together. Bump the version of each package and update
+each `CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com) format. Once that's on
+main, push the tag:
 
 ```sh
-pnpm -r publish
 git tag vx.y.z
+git push origin vx.y.z
 ```
 
-`pnpm -r publish` publishes the packages after the packages they depend on, so core comes first, and
-swaps `workspace:^` for the version. Each package's `prepublishOnly` runs its type check, tests and
-build first. The tags `v1.0.0` and `v1.0.1` are from before the monorepo, when `coda-parser` was the
-only package.
+The tag starts the [Release workflow](../.github/workflows/release.yml), which publishes with npm
+trusted publishing: GitHub Actions proves to npm which repository and workflow is publishing, so no
+npm token is stored anywhere. It fails unless the tag is `v` and the version of every package, and
+the tagged commit is on main. It runs the format check, type checks, tests and build, then publishes
+the packages after the packages they depend on, so core comes first. Each package is packed with
+`pnpm pack`, which swaps `workspace:^` for the version and applies its `publishConfig`, and
+published with `npm publish`, which does the OIDC exchange. A version npm already has is skipped, so
+a run that failed halfway can run again from the Actions tab, with the tag as its input.
+
+Each package needs a trusted publisher on npmjs.com: GitHub Actions, the repository
+`RobinMalfait/bank-statements`, exactly as cased, the workflow `release.yml`, no environment, and
+`npm publish` allowed. npm 11.15 or later adds it from a terminal, with an account that has 2FA:
+
+```sh
+for package in bank-statement-core coda-parser camt-parser csv-parser mt940-parser bank-statements broker-trades; do
+  npm trust github @robinmalfait/$package --repository RobinMalfait/bank-statements --file release.yml --allow-publish --yes
+done
+```
+
+npm doesn't check these values when they're saved, so a typo only shows when a publish fails, and a
+trusted publisher can't be edited, only deleted and added again. A new trusted publisher expires
+after two days unless a publish goes through it, and a run that skips every package doesn't count,
+so add it just before the release that uses it. A new package has to exist on npm before it can have
+one, so its first version is published by hand with `pnpm publish` from its folder.
+
+`pnpm -r publish` from a maintainer's machine still works too. Each package's `prepublishOnly` runs
+its type check, tests and build first. The tags `v1.0.0` and `v1.0.1` are from before the monorepo,
+when `coda-parser` was the only package.
