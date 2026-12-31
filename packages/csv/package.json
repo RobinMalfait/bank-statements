@@ -1,6 +1,6 @@
 {
   "name": "@robinmalfait/csv-parser",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Parse the CSV exports of bank statements",
   "type": "module",
   "exports": {
