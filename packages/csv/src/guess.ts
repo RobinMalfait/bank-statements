@@ -5,7 +5,7 @@ import {
   quote,
   type DateFormat,
 } from '@robinmalfait/bank-statement-core'
-import type { Column, Columns, DecimalMark, Delimiter, Options } from './index.ts'
+import type { Column, Columns, DecimalMark, Delimiter, Options, RowOptions } from './index.ts'
 import { checkLines, isCurrency, RowReader, toText, type Row } from './read.ts'
 
 export type Guess = {
@@ -271,13 +271,35 @@ export type Given = {
   skip?: number[]
 }
 
+// What an app knows of rows that are already split, which have no delimiter
+export type RowGiven = Omit<Given, 'delimiter'>
+
+export type RowGuess = {
+  options: RowOptions
+  assumed: Guess['assumed']
+}
+
 // Works out the delimiter, the header, the decimal mark, the date format and which column holds
 // what, from the column names and the values under them. Throws when it can't find a date and an
 // amount.
 export function guess(input: string | Uint8Array, given: Given = {}): Guess {
   checkLines(given)
-  let text = toText(input)
-  let { delimiter, header, body, width } = findLayout(text, given)
+  let { delimiter, ...layout } = findLayout(textSources(toText(input), given), given, 'a CSV file')
+  let { options, assumed } = guessColumns(layout, given)
+  return { options: { delimiter, ...options }, assumed }
+}
+
+// As `guess`, for rows that are already split, such as the rows of a sheet, which `parseRows`
+// reads
+export function guessRows(rows: Row[], given: RowGiven = {}): RowGuess {
+  checkLines(given)
+  return guessColumns(findLayout(rowSources(rows), given, 'rows'), given)
+}
+
+function guessColumns(
+  { header, body, width }: { header: Row | null; body: Row[]; width: number },
+  given: RowGiven
+): RowGuess {
   // A file without a header has no names, so every column gets its role from its values
   let cells = header?.cells ?? Array.from({ length: width }, () => '')
   let line = header?.line ?? body[0].line
@@ -725,7 +747,7 @@ export function guess(input: string | Uint8Array, given: Given = {}): Guess {
   }
   if (!decimal.certain) assumed.push('decimal')
 
-  let options: Options = { delimiter, decimal: decimal.mark, date, columns }
+  let options: RowOptions = { decimal: decimal.mark, date, columns }
   // A column by its position counts in the header that was guessed, and a line above the header can
   // have the same names, so `parse` is told the header's line instead of finding another one
   if (
@@ -751,8 +773,50 @@ export type Layout = {
 // first. An app can show the rows with it when `guess` finds no date or amount among them.
 export function guessLayout(input: string | Uint8Array, given: Given = {}): Layout {
   checkLines(given)
-  let { delimiter, header } = findLayout(toText(input), given)
+  let { delimiter, header } = findLayout(textSources(toText(input), given), given, 'a CSV file')
   return { delimiter, header: header?.line ?? null }
+}
+
+export type RowLayout = Omit<Layout, 'delimiter'>
+
+// As `guessLayout`, for rows that are already split: which of them is the header
+export function guessRowsLayout(rows: Row[], given: RowGiven = {}): RowLayout {
+  checkLines(given)
+  let { header } = findLayout(rowSources(rows), given, 'rows')
+  return { header: header?.line ?? null }
+}
+
+// Reads one row at a time, with the line the next one starts on and whether every row is read
+type Reader = { next(): Row | null; readonly line: number; readonly done: boolean }
+
+// The ways to split a file into rows: with the delimiter given, or with each of them. Only one given
+// has to read, as `parse` would throw the same.
+function textSources(text: string, given: Given) {
+  let delimiters = given.delimiter === undefined ? DELIMITERS : [given.delimiter]
+  return {
+    strict: given.delimiter !== undefined,
+    sources: delimiters.map((delimiter) => ({
+      delimiter,
+      open: (): Reader => new RowReader(text, delimiter),
+    })),
+  }
+}
+
+// Rows that are already split, which `parseRows` reads as they are
+function rowSources(rows: Row[]) {
+  let open = (): Reader => {
+    let i = 0
+    return {
+      next: () => rows[i++] ?? null,
+      get line() {
+        return i < rows.length ? rows[i].line : (rows.at(-1)?.line ?? 0) + 1
+      },
+      get done() {
+        return i >= rows.length
+      },
+    }
+  }
+  return { strict: true, sources: [{ delimiter: null, open }] }
 }
 
 // The delimiter and the number of fields of the rows that hold the most fields together. The
@@ -760,7 +824,11 @@ export function guessLayout(input: string | Uint8Array, given: Given = {}): Layo
 // the summary some banks write above it is left out, even when it has more lines than the table, as
 // Belfius's filters can. What the app gives is taken as it is, and the lines it skips are left out,
 // as `parse` leaves them out.
-function findLayout(text: string, given: Given) {
+function findLayout<D>(
+  { strict, sources }: { strict: boolean; sources: { delimiter: D; open: () => Reader }[] },
+  given: RowGiven,
+  what: string
+) {
   let skip = new Set(given.skip)
   // As `parse` throws on them, so a guess doesn't give options it refuses
   let below = given.header !== null
@@ -774,16 +842,15 @@ function findLayout(text: string, given: Given) {
     if (typeof given.header === 'number' && line <= given.header) refuse(line)
   }
 
-  type Read = { delimiter: Delimiter; all: Row[]; rows: Row[]; read: number; complete: boolean }
+  type Read = { delimiter: D; all: Row[]; rows: Row[]; read: number; complete: boolean }
   let best: (Read & { width: number; fields: number }) | null = null
   let found = false
-  for (let delimiter of given.delimiter === undefined ? DELIMITERS : [given.delimiter]) {
+  for (let { delimiter, open } of sources) {
     let read: Read
     try {
-      read = readSample(text, delimiter, skip, given.header)
+      read = { delimiter, ...readSample(open(), skip, given.header) }
     } catch (error) {
-      // A delimiter the app gives has to read, as `parse` would throw the same
-      if (given.delimiter !== undefined) throw error
+      if (strict) throw error
       continue
     }
 
@@ -816,7 +883,7 @@ function findLayout(text: string, given: Given) {
       line: given.header,
     })
   }
-  if (best === null) throw new ParseError('Expected a CSV file with at least two columns', null)
+  if (best === null) throw new ParseError(`Expected ${what} with at least two columns`, null)
 
   let { delimiter, all, rows, read, complete, width: widest } = best
   let header: Row | null
@@ -869,7 +936,7 @@ function findLayout(text: string, given: Given) {
 
   let width = header?.cells.length ?? rows[at]?.cells.length ?? 0
   if (width < 2) {
-    throw new ParseError('Expected a CSV file with at least two columns', null)
+    throw new ParseError(`Expected ${what} with at least two columns`, null)
   }
   let body = rows
     .slice(header === null ? at : at + 1)
@@ -880,8 +947,7 @@ function findLayout(text: string, given: Given) {
 // The rows up to the given header, and `SAMPLE` rows not to skip after it, in `rows`. `all` has the
 // skipped ones too, `read` the line every line above is read to, and `complete` whether that's the
 // whole file.
-function readSample(text: string, delimiter: Delimiter, skip: Set<number>, header?: number | null) {
-  let reader = new RowReader(text, delimiter)
+function readSample(reader: Reader, skip: Set<number>, header?: number | null) {
   let all: Row[] = []
   let rows: Row[] = []
   let sampled = 0
@@ -893,7 +959,7 @@ function readSample(text: string, delimiter: Delimiter, skip: Set<number>, heade
     rows.push(row)
     if (typeof header !== 'number' || row.line > header) sampled++
   }
-  return { delimiter, all, rows, read: reader.line, complete: reader.done }
+  return { all, rows, read: reader.line, complete: reader.done }
 }
 
 function isBlankRow(row: Row) {
@@ -906,10 +972,13 @@ function hasDate(row: Row) {
 
 // A line of filters such as `Laatste saldo;1.234,56 EUR;;;;;;;;;;;;;`: a label, then nothing or a
 // value with a digit, such as a date or an amount, and then only empty cells. A filter on a name or
-// a communication is text, and stops the search, as it can't be told apart from a transaction.
+// a communication is text, and stops the search, as it can't be told apart from a transaction. In
+// a table of two columns, only a label with nothing after it is, such as a title above a sheet's
+// table, as `Koffie;1,50` could be a transaction.
 function isPadding(row: Row) {
   let [label, value] = row.cells.map((cell) => cell.trim())
-  if (row.cells.length < 3 || !hasLetter(label) || isDateCell(label)) return false
+  if (row.cells.length < 2 || !hasLetter(label) || isDateCell(label)) return false
+  if (row.cells.length === 2 && value !== '') return false
   let digit = false
   for (let i = 0; i < value.length; i++) if (isDigit(value.charCodeAt(i))) digit = true
   if (value !== '' && !digit) return false

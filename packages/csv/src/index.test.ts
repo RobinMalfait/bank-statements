@@ -4,8 +4,11 @@ import {
   decode,
   guess,
   guessLayout,
+  guessRows,
+  guessRowsLayout,
   parse,
   ParseError,
+  parseRows,
   readRows,
   toStatements,
   type Indicator,
@@ -1534,6 +1537,63 @@ describe('guess with what the app knows', () => {
     let csv = 'Datum;Bedrag\n13/01/2026;-1,00\n'
     expect(() => guess(csv, given)).toThrow(message)
     expect(() => guess(csv, given)).not.toThrow(ParseError)
+  })
+})
+
+describe('guessRows', () => {
+  // As a sheet gives them: a line of its own above the table, and no row for an empty one
+  let rows = [
+    { line: 1, cells: ['Rekening BE68539007547034', ''] },
+    { line: 3, cells: ['Datum', 'Omschrijving', 'Bedrag'] },
+    { line: 4, cells: ['2026-01-13', 'Koffie', '-1.5'] },
+    { line: 6, cells: ['2026-01-14', 'Loon', '2000'] },
+  ]
+
+  it('guesses the columns of rows that are already split, which parseRows reads', () => {
+    let { options } = guessRows(rows)
+
+    expect(options).toEqual({
+      header: 3,
+      decimal: '.',
+      date: { order: 'YMD', separator: '-' },
+      columns: { booking_date: 'Datum', amount: 'Bedrag', description: 'Omschrijving' },
+    })
+    expect(parseRows(rows, options).transactions.map(({ line, amount }) => [line, amount])).toEqual(
+      [
+        [4, -1500],
+        [6, 2000000],
+      ]
+    )
+  })
+
+  it('gives the header of rows whose columns it cannot guess', () => {
+    let unnamed = rows.map((row) => (row.line === 3 ? { ...row, cells: ['Datum', '', ''] } : row))
+    expect(() => guessRows(unnamed)).toThrow(ParseError)
+
+    expect(guessRowsLayout(unnamed)).toEqual({ header: 3 })
+  })
+
+  it('throws on a line to skip without a row, as a sheet has no row for an empty line', () => {
+    expect(() => guessRows(rows, { skip: [5] })).toThrow(
+      parseError('Expected a row below the header that starts on line 5 to skip')
+    )
+  })
+
+  it('finds the header of two columns below a title, as a sheet writes one above its table', () => {
+    let titled = [
+      { line: 1, cells: ['Account BE68539007547034', ''] },
+      { line: 2, cells: ['Date', 'Amount'] },
+      { line: 3, cells: ['2026-01-13', '-1.5'] },
+    ]
+
+    expect(guessRowsLayout(titled)).toEqual({ header: 2 })
+    expect(parseRows(titled, guessRows(titled).options).transactions[0].amount).toBe(-1500)
+  })
+
+  it('throws on rows with fewer than two columns', () => {
+    expect(() => guessRows([{ line: 1, cells: ['Datum'] }])).toThrow(
+      parseError('Expected rows with at least two columns')
+    )
   })
 })
 
